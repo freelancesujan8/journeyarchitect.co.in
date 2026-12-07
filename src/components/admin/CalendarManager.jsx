@@ -90,6 +90,7 @@ export function CalendarManager({ token, onShowToast }) {
   const [eventForm, setEventForm] = useState({
     title: '',
     event_date: '',
+    end_date: '',
     start_time: '',
     end_time: '',
     is_all_day: 1,
@@ -213,14 +214,30 @@ export function CalendarManager({ token, onShowToast }) {
     return cells;
   }, [currentYear, currentMonth, today]);
 
-  // Map events to date strings for quick lookup
+  // Map events to date strings for quick lookup (supports multi-day start -> end ranges)
   const eventsByDate = useMemo(() => {
     const map = {};
     for (const ev of events) {
-      if (!map[ev.event_date]) {
-        map[ev.event_date] = [];
+      if (!ev.event_date) continue;
+      const start = new Date(ev.event_date + 'T00:00:00');
+      const endStr = ev.end_date && ev.end_date >= ev.event_date ? ev.end_date : ev.event_date;
+      const end = new Date(endStr + 'T00:00:00');
+      if (isNaN(start.getTime())) continue;
+
+      const cursor = new Date(start);
+      let safety = 0;
+      while (cursor <= end && safety < 90) {
+        const y = cursor.getFullYear();
+        const m = String(cursor.getMonth() + 1).padStart(2, '0');
+        const d = String(cursor.getDate()).padStart(2, '0');
+        const key = `${y}-${m}-${d}`;
+        if (!map[key]) {
+          map[key] = [];
+        }
+        map[key].push(ev);
+        cursor.setDate(cursor.getDate() + 1);
+        safety++;
       }
-      map[ev.event_date].push(ev);
     }
     return map;
   }, [events]);
@@ -238,6 +255,7 @@ export function CalendarManager({ token, onShowToast }) {
     setEventForm({
       title: '',
       event_date: targetDate,
+      end_date: targetDate,
       start_time: '',
       end_time: '',
       is_all_day: 1,
@@ -256,6 +274,7 @@ export function CalendarManager({ token, onShowToast }) {
     setEventForm({
       title: event.title,
       event_date: event.event_date,
+      end_date: event.end_date || event.event_date || '',
       start_time: event.start_time || '',
       end_time: event.end_time || '',
       is_all_day: event.is_all_day ? 1 : 0,
@@ -1152,7 +1171,12 @@ export function CalendarManager({ token, onShowToast }) {
                               {priorityMeta.label} Priority
                             </span>
 
-                            {/* Time Badge */}
+                            {/* Date Range & Time Badge */}
+                            {ev.end_date && ev.end_date !== ev.event_date && (
+                              <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '2px 8px', borderRadius: '4px', backgroundColor: '#EFF6FF', color: '#1D4ED8' }}>
+                                📅 {ev.event_date} → {ev.end_date}
+                              </span>
+                            )}
                             <span style={{ fontSize: '0.75rem', color: '#64748B', display: 'flex', alignItems: 'center', gap: '4px' }}>
                               <Clock size={13} />
                               <span>{ev.is_all_day ? 'All Day' : `${ev.start_time || 'TBD'} ${ev.end_time ? `- ${ev.end_time}` : ''}`}</span>
@@ -1451,6 +1475,11 @@ export function CalendarManager({ token, onShowToast }) {
                               {priorityMeta.label} Priority
                             </span>
 
+                            {ev.end_date && ev.end_date !== ev.event_date && (
+                              <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 8px', borderRadius: '4px', backgroundColor: '#EFF6FF', color: '#1D4ED8' }}>
+                                📅 {ev.event_date} → {ev.end_date}
+                              </span>
+                            )}
                             <span style={{ fontSize: '0.75rem', color: '#64748B', display: 'flex', alignItems: 'center', gap: '4px', marginLeft: '4px' }}>
                               <Clock size={13} />
                               <span>{ev.is_all_day ? 'All Day' : `${ev.start_time || 'TBD'} ${ev.end_time ? `- ${ev.end_time}` : ''}`}</span>
@@ -1692,17 +1721,24 @@ export function CalendarManager({ token, onShowToast }) {
                 />
               </div>
 
-              {/* Date & All-Day Switch */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', alignItems: 'center' }}>
+              {/* Event Start Date & End Date */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', alignItems: 'end' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: 'var(--color-primary, #0E2235)', marginBottom: '4px' }}>
-                    Event Date *
+                    Event Start Date *
                   </label>
                   <input
                     type="date"
                     required
                     value={eventForm.event_date}
-                    onChange={(e) => setEventForm({ ...eventForm, event_date: e.target.value })}
+                    onChange={(e) => {
+                      const nextStart = e.target.value;
+                      setEventForm((prev) => ({
+                        ...prev,
+                        event_date: nextStart,
+                        end_date: !prev.end_date || prev.end_date < nextStart ? nextStart : prev.end_date
+                      }));
+                    }}
                     style={{
                       width: '100%',
                       padding: '8px 12px',
@@ -1713,17 +1749,37 @@ export function CalendarManager({ token, onShowToast }) {
                   />
                 </div>
 
-                <div style={{ paddingTop: '1.25rem' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 600, color: '#334155' }}>
-                    <input
-                      type="checkbox"
-                      checked={eventForm.is_all_day === 1 || eventForm.is_all_day === true}
-                      onChange={(e) => setEventForm({ ...eventForm, is_all_day: e.target.checked ? 1 : 0 })}
-                      style={{ width: '18px', height: '18px' }}
-                    />
-                    <span>All-Day Entry</span>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: 'var(--color-primary, #0E2235)', marginBottom: '4px' }}>
+                    Event End Date
                   </label>
+                  <input
+                    type="date"
+                    min={eventForm.event_date || undefined}
+                    value={eventForm.end_date || eventForm.event_date}
+                    onChange={(e) => setEventForm({ ...eventForm, end_date: e.target.value })}
+                    style={{
+                      width: '100%',
+                      padding: '8px 12px',
+                      borderRadius: '8px',
+                      border: '1px solid #CBD5E1',
+                      fontSize: '0.85rem'
+                    }}
+                  />
                 </div>
+              </div>
+
+              {/* All-Day Switch */}
+              <div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 600, color: '#334155' }}>
+                  <input
+                    type="checkbox"
+                    checked={eventForm.is_all_day === 1 || eventForm.is_all_day === true}
+                    onChange={(e) => setEventForm({ ...eventForm, is_all_day: e.target.checked ? 1 : 0 })}
+                    style={{ width: '18px', height: '18px' }}
+                  />
+                  <span>All-Day Entry</span>
+                </label>
               </div>
 
               {/* Start & End Time (if not all day) */}

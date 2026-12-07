@@ -1,10 +1,51 @@
 import React, { useState, useEffect } from 'react';
-import { Clock, Calendar, ArrowRight, BookOpen, Compass, ChevronRight, X, CheckCircle2, MessageCircle, Share2, Tag } from 'lucide-react';
+import { Clock, Calendar, ArrowRight, BookOpen, Compass, ChevronRight, X, CheckCircle2, MessageCircle, Share2, Tag, Link2, Check } from 'lucide-react';
 import { SectionHeading } from '../common/SectionHeading';
 import { Button } from '../common/Button';
 import { ApiClient } from '../../api/client';
 import { BLOG_POSTS } from '../../data/blogData';
 import { getWhatsAppUrl } from '../../config/businessConfig';
+
+function HomeAuthorAvatarBadge({ author, size = 28, fontSize = '0.75rem' }) {
+  const rawAvatar = author?.avatar || '';
+  const isImage = typeof rawAvatar === 'string' && /^(https?:\/\/|\/|data:image\/)/i.test(rawAvatar.trim());
+  const initials = !isImage && rawAvatar && rawAvatar.trim().length <= 4
+    ? rawAvatar.trim().toUpperCase()
+    : (author?.name ? author.name.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase() : 'JA');
+
+  return (
+    <div
+      style={{
+        width: `${size}px`,
+        height: `${size}px`,
+        borderRadius: '50%',
+        backgroundColor: 'var(--color-secondary-subtle)',
+        color: 'var(--color-secondary)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        fontWeight: 800,
+        fontSize,
+        overflow: 'hidden',
+        flexShrink: 0,
+        border: '1px solid rgba(0, 0, 0, 0.08)'
+      }}
+    >
+      {isImage ? (
+        <img
+          src={rawAvatar}
+          alt={author?.name || 'Author'}
+          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+          onError={(e) => {
+            e.currentTarget.style.display = 'none';
+          }}
+        />
+      ) : (
+        <span>{initials}</span>
+      )}
+    </div>
+  );
+}
 
 export function HomeBlogSection({ navigate, onOpenTripPlanner }) {
   const [blogs, setBlogs] = useState([]);
@@ -58,17 +99,30 @@ export function HomeBlogSection({ navigate, onOpenTripPlanner }) {
     };
   }, [activeArticle]);
 
-  const handleShare = (article) => {
-    if (navigator.share) {
-      navigator.share({
-        title: article.title,
-        text: article.excerpt,
-        url: `${window.location.origin}/blog`
-      }).catch(() => {});
-    } else {
-      navigator.clipboard?.writeText(`${window.location.origin}/blog`);
+  const getArticleShareUrl = (article) => {
+    const slug = article?.slug || article?.id || '';
+    return slug ? `${window.location.origin}/blog/${encodeURIComponent(slug)}` : `${window.location.origin}/blog`;
+  };
+
+  const handleWhatsAppShare = (article) => {
+    const shareUrl = getArticleShareUrl(article);
+    const msg = `*${article.title}*\n\n${article.excerpt || ''}\n\nRead full guide: ${shareUrl}`;
+    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleFacebookShare = (article) => {
+    const shareUrl = getArticleShareUrl(article);
+    window.open(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleCopyShareLink = async (article) => {
+    const shareUrl = getArticleShareUrl(article);
+    try {
+      await navigator.clipboard.writeText(shareUrl);
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      window.prompt('Copy this blog link:', shareUrl);
     }
   };
 
@@ -256,24 +310,9 @@ export function HomeBlogSection({ navigate, onOpenTripPlanner }) {
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <div
-                      style={{
-                        width: '28px',
-                        height: '28px',
-                        borderRadius: '50%',
-                        backgroundColor: 'var(--color-secondary-subtle)',
-                        color: 'var(--color-secondary)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontWeight: 700,
-                        fontSize: '0.75rem'
-                      }}
-                    >
-                      {post.author?.avatar || 'JA'}
-                    </div>
+                    <HomeAuthorAvatarBadge author={post.author} size={28} fontSize="0.75rem" />
                     <span style={{ fontSize: '0.8rem', color: 'var(--color-text-main)', fontWeight: 600 }}>
-                      {post.author?.name}
+                      {post.author?.name || 'Journey Architect'}
                     </span>
                   </div>
 
@@ -469,52 +508,79 @@ export function HomeBlogSection({ navigate, onOpenTripPlanner }) {
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <div
-                    style={{
-                      width: '40px',
-                      height: '40px',
-                      borderRadius: '50%',
-                      backgroundColor: 'var(--color-secondary-subtle)',
-                      color: 'var(--color-secondary)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontWeight: 800,
-                      fontSize: '0.9rem'
-                    }}
-                  >
-                    {activeArticle.author?.avatar || 'JA'}
-                  </div>
+                  <HomeAuthorAvatarBadge author={activeArticle.author} size={40} fontSize="0.9rem" />
                   <div>
                     <strong style={{ fontSize: '0.925rem', color: 'var(--color-primary)', display: 'block' }}>
-                      {activeArticle.author?.name}
+                      {activeArticle.author?.name || 'Journey Architect'}
                     </strong>
                     <span style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
-                      {activeArticle.author?.role} • Journey Architect, Kolkata
+                      {activeArticle.author?.role || 'Tour Architect'} • Journey Architect, Kolkata
                     </span>
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => handleShare(activeArticle)}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    padding: '8px 14px',
-                    borderRadius: 'var(--radius-md)',
-                    border: '1px solid var(--color-border)',
-                    backgroundColor: '#FFFFFF',
-                    fontSize: '0.825rem',
-                    fontWeight: 600,
-                    color: 'var(--color-primary)',
-                    cursor: 'pointer'
-                  }}
-                >
-                  <Share2 size={15} />
-                  <span>{copiedLink ? 'Link Copied!' : 'Share'}</span>
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => handleWhatsAppShare(activeArticle)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      padding: '7px 12px',
+                      borderRadius: 'var(--radius-md)',
+                      border: '1px solid #25D366',
+                      backgroundColor: '#ECFDF5',
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      color: '#047857',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <MessageCircle size={14} />
+                    <span>WhatsApp</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleFacebookShare(activeArticle)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      padding: '7px 12px',
+                      borderRadius: 'var(--radius-md)',
+                      border: '1px solid #1877F2',
+                      backgroundColor: '#EFF6FF',
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      color: '#1D4ED8',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <Share2 size={14} />
+                    <span>Facebook</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyShareLink(activeArticle)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      padding: '7px 12px',
+                      borderRadius: 'var(--radius-md)',
+                      border: '1px solid var(--color-border)',
+                      backgroundColor: copiedLink ? '#DCFCE7' : '#FFFFFF',
+                      fontSize: '0.78rem',
+                      fontWeight: 600,
+                      color: copiedLink ? '#166534' : 'var(--color-primary)',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {copiedLink ? <Check size={14} /> : <Link2 size={14} />}
+                    <span>{copiedLink ? 'Copied!' : 'Copy Link'}</span>
+                  </button>
+                </div>
               </div>
 
               {/* Intro */}
@@ -524,44 +590,96 @@ export function HomeBlogSection({ navigate, onOpenTripPlanner }) {
                   lineHeight: 1.75,
                   color: 'var(--color-primary)',
                   fontWeight: 500,
-                  marginBottom: '1.75rem'
+                  marginBottom: '1.75rem',
+                  whiteSpace: 'pre-line'
                 }}
               >
-                {activeArticle.content?.introduction || activeArticle.excerpt}
+                {activeArticle.content?.introduction || activeArticle.content?.intro || activeArticle.excerpt}
               </p>
 
-              {/* Sections */}
-              {activeArticle.content?.sections && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', marginBottom: '2rem' }}>
-                  {activeArticle.content.sections.map((sec, i) => (
-                    <div key={i}>
-                      <h4
-                        style={{
-                          fontSize: '1.18rem',
-                          fontWeight: 700,
-                          color: 'var(--color-primary)',
-                          marginBottom: '0.5rem'
-                        }}
-                      >
-                        {sec.heading}
-                      </h4>
-                      <p
-                        style={{
-                          fontSize: '0.95rem',
-                          lineHeight: 1.68,
-                          color: 'var(--color-text-secondary)',
-                          margin: 0
-                        }}
-                      >
-                        {sec.text}
-                      </p>
-                    </div>
-                  ))}
+              {/* Sections + Per-Section Photos */}
+              {Array.isArray(activeArticle.content?.sections) && activeArticle.content.sections.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1.75rem', marginBottom: '2rem' }}>
+                  {activeArticle.content.sections.map((sec, i) => {
+                    const secTitle = sec.heading || sec.title || '';
+                    const secBody = sec.text || sec.content || '';
+                    const secImages = Array.isArray(sec.images) && sec.images.length > 0
+                      ? sec.images
+                      : (sec.image_url || sec.image ? [sec.image_url || sec.image] : []);
+
+                    return (
+                      <div key={i}>
+                        {secTitle && (
+                          <h4
+                            style={{
+                              fontSize: '1.18rem',
+                              fontWeight: 700,
+                              color: 'var(--color-primary)',
+                              marginBottom: '0.5rem'
+                            }}
+                          >
+                            {secTitle}
+                          </h4>
+                        )}
+                        {secBody && (
+                          <p
+                            style={{
+                              fontSize: '0.95rem',
+                              lineHeight: 1.68,
+                              color: 'var(--color-text-secondary)',
+                              margin: 0,
+                              whiteSpace: 'pre-line'
+                            }}
+                          >
+                            {secBody}
+                          </p>
+                        )}
+                        {secImages.length > 0 && (
+                          <div
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: secImages.length === 1 ? '1fr' : 'repeat(auto-fit, minmax(220px, 1fr))',
+                              gap: '10px',
+                              marginTop: '0.85rem'
+                            }}
+                          >
+                            {secImages.map((imgUrl, imgIdx) => (
+                              <a
+                                key={imgIdx}
+                                href={imgUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={{
+                                  display: 'block',
+                                  borderRadius: '10px',
+                                  overflow: 'hidden',
+                                  border: '1px solid var(--color-border-light)'
+                                }}
+                              >
+                                <img
+                                  src={imgUrl}
+                                  alt={`${secTitle || 'Section'} photo ${imgIdx + 1}`}
+                                  loading="lazy"
+                                  style={{
+                                    width: '100%',
+                                    maxHeight: secImages.length === 1 ? '360px' : '220px',
+                                    objectFit: 'cover',
+                                    display: 'block'
+                                  }}
+                                />
+                              </a>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 
               {/* Quick Tips */}
-              {activeArticle.content?.quickTips && (
+              {((activeArticle.content?.quickTips && activeArticle.content.quickTips.length > 0) ||
+                (activeArticle.content?.tips && activeArticle.content.tips.length > 0)) && (
                 <div
                   style={{
                     backgroundColor: 'var(--color-secondary-subtle)',
@@ -597,7 +715,7 @@ export function HomeBlogSection({ navigate, onOpenTripPlanner }) {
                       lineHeight: 1.55
                     }}
                   >
-                    {activeArticle.content.quickTips.map((tip, idx) => (
+                    {(activeArticle.content?.quickTips || activeArticle.content?.tips || []).map((tip, idx) => (
                       <li key={idx}>{tip}</li>
                     ))}
                   </ul>

@@ -79,7 +79,7 @@ export function LightboxModal({ images, activeIndex, isOpen, onClose, onNavigate
           <h3 style={{ fontSize: '1.25rem', color: '#ffffff', marginBottom: '4px' }}>
             {currentImage.title}
           </h3>
-          <p style={{ fontSize: '0.875rem', color: 'rgba(255, 255, 255, 0.8)', margin: 0 }}>
+          <p style={{ fontSize: '0.875rem', color: 'rgba(255, 255, 255, 0.8)', margin: 0, whiteSpace: 'pre-line', lineHeight: 1.55 }}>
             {currentImage.caption}
           </p>
           <div style={{ marginTop: '6px', fontSize: '0.75rem', color: 'var(--color-accent)' }}>

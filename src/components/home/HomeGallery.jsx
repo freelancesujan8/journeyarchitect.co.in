@@ -316,9 +316,10 @@ export function HomeGallery({ navigate }) {
           font-size: 0.8rem;
           color: rgba(255, 255, 255, 0.8);
           margin: 0 0 8px 0;
-          line-height: 1.4;
+          line-height: 1.45;
+          white-space: pre-line;
           display: -webkit-box;
-          -webkit-line-clamp: 2;
+          -webkit-line-clamp: 3;
           -webkit-box-orient: vertical;
           overflow: hidden;
         }

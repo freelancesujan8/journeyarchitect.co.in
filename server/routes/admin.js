@@ -711,7 +711,8 @@ function parsePackageRow(pkg) {
     gallery_images: safeParseJson(pkg.gallery_images, []),
     inclusions: safeParseJson(pkg.inclusions, []),
     exclusions: safeParseJson(pkg.exclusions, []),
-    itinerary: safeParseJson(pkg.itinerary, [])
+    itinerary: safeParseJson(pkg.itinerary, []),
+    faqs: safeParseJson(pkg.faqs, [])
   };
 }
 
@@ -777,14 +778,14 @@ adminRouter.post('/packages', requireAdminAuth, (req, res) => {
         total_price, adult_price, child_price, infant_price, payment_type, booking_amount,
         booking_percentage, availability_status, max_seats, booked_seats, featured, status,
         hotel_info, transport_info, meals_info, start_date, end_date, important_notes, terms_and_conditions,
-        cancellation_policy, inclusions, exclusions, itinerary
+        cancellation_policy, inclusions, exclusions, itinerary, faqs
       ) VALUES (
         ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?
+        ?, ?, ?, ?, ?
       )
     `);
 
@@ -823,7 +824,8 @@ adminRouter.post('/packages', requireAdminAuth, (req, res) => {
       data.cancellation_policy || 'Free cancellation up to 10 days before departure with minimal processing fee.',
       safeStringifyJson(data.inclusions, ['Hotel Stay', 'Dedicated Cab', 'Daily Breakfast', 'Driver Allowances & Tolls']),
       safeStringifyJson(data.exclusions, ['Train/Flight Tickets', 'Personal Expenses', 'Monastery/Monument Entry Fees', 'Tips & Porter Charges']),
-      safeStringifyJson(data.itinerary, [])
+      safeStringifyJson(data.itinerary, []),
+      safeStringifyJson(data.faqs, [])
     );
 
     const savedRow = db.prepare('SELECT * FROM packages WHERE id = ?').get(result.lastInsertRowid);
@@ -914,6 +916,7 @@ adminRouter.put('/packages/:id', requireAdminAuth, (req, res) => {
         inclusions = ?,
         exclusions = ?,
         itinerary = ?,
+        faqs = ?,
         updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `);
@@ -953,6 +956,7 @@ adminRouter.put('/packages/:id', requireAdminAuth, (req, res) => {
       safeStringifyJson(data.inclusions !== undefined ? data.inclusions : safeParseJson(existing.inclusions, [])),
       safeStringifyJson(data.exclusions !== undefined ? data.exclusions : safeParseJson(existing.exclusions, [])),
       safeStringifyJson(data.itinerary !== undefined ? data.itinerary : safeParseJson(existing.itinerary, [])),
+      safeStringifyJson(data.faqs !== undefined ? data.faqs : safeParseJson(existing.faqs, [])),
       id
     );
 
@@ -1781,6 +1785,63 @@ adminRouter.get('/payments', requireAdminAuth, (req, res) => {
  * ==========================================
  */
 
+function formatAdminBlogRow(row) {
+  if (!row) return null;
+  const fallbackAvatar = row.author_name ? row.author_name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase() : 'JA';
+  return {
+    id: row.id,
+    blog_id: row.blog_id,
+    slug: row.slug,
+    title: row.title,
+    excerpt: row.excerpt,
+    category: row.category,
+    author_name: row.author_name,
+    author_role: row.author_role,
+    author_avatar: row.author_avatar || fallbackAvatar,
+    author: {
+      name: row.author_name,
+      role: row.author_role,
+      avatar: row.author_avatar || fallbackAvatar
+    },
+    publishedDate: row.published_date,
+    published_date: row.published_date,
+    readTime: row.read_time,
+    read_time: row.read_time,
+    heroImage: row.hero_image,
+    hero_image: row.hero_image,
+    tags: typeof row.tags === 'string' ? safeParseJson(row.tags, []) : (row.tags || []),
+    content: typeof row.content === 'string' ? safeParseJson(row.content, {}) : (row.content || {}),
+    featured: Boolean(row.featured),
+    display_order: row.display_order,
+    status: row.status || (row.is_active ? 'published' : 'draft'),
+    is_active: row.is_active,
+    created_at: row.created_at,
+    updated_at: row.updated_at
+  };
+}
+
+function generateUniqueBlogSlug(baseText, excludeId = null) {
+  let baseSlug = (baseText || '')
+    .toString()
+    .toLowerCase()
+    .trim()
+    .replace(/[^\w\s-]/g, '')
+    .replace(/[\s_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (!baseSlug) {
+    baseSlug = `draft-blog-${Date.now().toString().slice(-6)}`;
+  }
+  let candidate = baseSlug;
+  let counter = 2;
+  while (true) {
+    const conflict = excludeId
+      ? db.prepare('SELECT id FROM blogs WHERE slug = ? AND id != ?').get(candidate, excludeId)
+      : db.prepare('SELECT id FROM blogs WHERE slug = ?').get(candidate);
+    if (!conflict) return candidate;
+    candidate = `${baseSlug}-${counter++}`;
+  }
+}
+
 /**
  * GET /api/admin/blogs — List all blogs for admin
  */
@@ -1788,35 +1849,12 @@ adminRouter.get('/blogs', requireAdminAuth, (req, res) => {
   try {
     const rows = db.prepare(`
       SELECT id, blog_id, slug, title, excerpt, category, author_name, author_role, author_avatar,
-             published_date, read_time, hero_image, tags, content, featured, display_order, is_active, created_at, updated_at
+             published_date, read_time, hero_image, tags, content, featured, display_order, status, is_active, created_at, updated_at
       FROM blogs
       ORDER BY display_order ASC, id DESC
     `).all();
 
-    const blogs = rows.map((row) => ({
-      id: row.id,
-      blog_id: row.blog_id,
-      slug: row.slug,
-      title: row.title,
-      excerpt: row.excerpt,
-      category: row.category,
-      author: {
-        name: row.author_name,
-        role: row.author_role,
-        avatar: row.author_avatar || (row.author_name ? row.author_name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase() : 'JA')
-      },
-      publishedDate: row.published_date,
-      readTime: row.read_time,
-      heroImage: row.hero_image,
-      tags: typeof row.tags === 'string' ? JSON.parse(row.tags || '[]') : (row.tags || []),
-      content: typeof row.content === 'string' ? JSON.parse(row.content || '{}') : (row.content || {}),
-      featured: Boolean(row.featured),
-      display_order: row.display_order,
-      is_active: row.is_active,
-      created_at: row.created_at,
-      updated_at: row.updated_at
-    }));
-
+    const blogs = rows.map(formatAdminBlogRow);
     res.json({ success: true, count: blogs.length, blogs });
   } catch (err) {
     console.error('Error fetching admin blogs:', err);
@@ -1825,14 +1863,14 @@ adminRouter.get('/blogs', requireAdminAuth, (req, res) => {
 });
 
 /**
- * POST /api/admin/blogs — Create a new blog post
+ * POST /api/admin/blogs — Create a new blog post (published or draft)
  */
 adminRouter.post('/blogs', requireAdminAuth, (req, res) => {
   try {
     const {
-      title,
+      title = '',
       slug,
-      excerpt,
+      excerpt = '',
       category,
       author_name = 'Sudipta Nandi',
       author_role = 'Founder & Tour Architect',
@@ -1844,68 +1882,67 @@ adminRouter.post('/blogs', requireAdminAuth, (req, res) => {
       content = {},
       featured = 0,
       display_order = 1,
-      is_active = 1
+      status,
+      is_active
     } = req.body;
 
-    if (!title || !title.trim()) {
+    const targetStatus = status === 'draft' || is_active === 0 ? 'draft' : 'published';
+    const effectiveActive = targetStatus === 'draft' ? 0 : (is_active !== undefined ? (is_active ? 1 : 0) : 1);
+    const blogTitle = title.trim() || (targetStatus === 'draft' ? 'Untitled Draft Story' : '');
+
+    if (!blogTitle) {
       return res.status(400).json({ success: false, error: 'Blog title is required' });
     }
 
-    const cleanSlug = (slug || title)
-      .toLowerCase()
-      .trim()
-      .replace(/[^\w\s-]/g, '')
-      .replace(/[\s_-]+/g, '-')
-      .replace(/^-+|-+$/g, '');
-
-    const existingSlug = db.prepare('SELECT id FROM blogs WHERE slug = ?').get(cleanSlug);
-    if (existingSlug) {
-      return res.status(400).json({ success: false, error: 'A blog post with this slug or title already exists' });
-    }
-
+    const cleanSlug = generateUniqueBlogSlug(slug || blogTitle);
     const blog_id = `BLG-${Date.now().toString().slice(-6)}`;
     const pubDate = published_date || new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
 
     const stmt = db.prepare(`
       INSERT INTO blogs (
         blog_id, slug, title, excerpt, category, author_name, author_role, author_avatar,
-        published_date, read_time, hero_image, tags, content, featured, display_order, is_active
+        published_date, read_time, hero_image, tags, content, featured, display_order, status, is_active
       ) VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       )
     `);
 
     const result = stmt.run(
       blog_id,
       cleanSlug,
-      title.trim(),
+      blogTitle,
       excerpt ? excerpt.trim() : '',
       category || 'North Bengal & Darjeeling',
-      author_name.trim(),
-      author_role.trim(),
-      author_avatar.trim() || 'JA',
+      (author_name || 'Sudipta Nandi').trim(),
+      (author_role || 'Founder & Tour Architect').trim(),
+      (author_avatar || 'SN').trim() || 'JA',
       pubDate,
-      read_time.trim(),
+      (read_time || '5 min read').trim(),
       hero_image || '',
       typeof tags === 'string' ? tags : JSON.stringify(tags),
       typeof content === 'string' ? content : JSON.stringify(content),
       featured ? 1 : 0,
       display_order || 1,
-      is_active !== undefined ? (is_active ? 1 : 0) : 1
+      targetStatus,
+      effectiveActive
     );
+
+    const savedRow = db.prepare('SELECT * FROM blogs WHERE id = ?').get(result.lastInsertRowid);
 
     // Audit Log
     db.prepare(`
       INSERT INTO audit_logs (action, details, admin_user)
       VALUES (?, ?, ?)
-    `).run('CREATE_BLOG', `Created blog: "${title}" (ID: ${result.lastInsertRowid})`, 'Admin');
+    `).run('CREATE_BLOG', `${targetStatus === 'draft' ? 'Saved draft' : 'Created'} blog: "${blogTitle}" (ID: ${result.lastInsertRowid})`, 'Admin');
 
     res.json({
       success: true,
       id: result.lastInsertRowid,
       blog_id,
       slug: cleanSlug,
-      message: 'Blog post created successfully'
+      status: targetStatus,
+      blog: formatAdminBlogRow(savedRow),
+      message: targetStatus === 'draft' ? 'Blog saved as draft' : 'Blog post created successfully'
     });
   } catch (err) {
     console.error('Error creating blog:', err);
@@ -1914,7 +1951,7 @@ adminRouter.post('/blogs', requireAdminAuth, (req, res) => {
 });
 
 /**
- * PUT /api/admin/blogs/:id — Update a blog post
+ * PUT /api/admin/blogs/:id — Update a blog post (published or draft)
  */
 adminRouter.put('/blogs/:id', requireAdminAuth, (req, res) => {
   try {
@@ -1939,24 +1976,18 @@ adminRouter.put('/blogs/:id', requireAdminAuth, (req, res) => {
       content,
       featured,
       display_order,
+      status,
       is_active
     } = req.body;
 
-    let targetSlug = existing.slug;
-    if (slug && slug !== existing.slug) {
-      const cleanSlug = slug
-        .toLowerCase()
-        .trim()
-        .replace(/[^\w\s-]/g, '')
-        .replace(/[\s_-]+/g, '-')
-        .replace(/^-+|-+$/g, '');
+    const targetStatus = status === 'draft' || is_active === 0 ? 'draft' : (status === 'published' ? 'published' : (existing.status || 'published'));
+    const effectiveActive = targetStatus === 'draft' ? 0 : (is_active !== undefined ? (is_active ? 1 : 0) : existing.is_active);
+    const blogTitle = title !== undefined ? (title.trim() || existing.title) : existing.title;
 
-      const conflict = db.prepare('SELECT id FROM blogs WHERE slug = ? AND id != ?').get(cleanSlug, id);
-      if (conflict) {
-        return res.status(400).json({ success: false, error: 'Slug is already used by another blog post' });
-      }
-      targetSlug = cleanSlug;
-    }
+    const slugSource = (existing.slug.startsWith('untitled-draft') || existing.slug.startsWith('draft-blog')) && blogTitle !== 'Untitled Draft Story'
+      ? blogTitle
+      : (slug || existing.slug || blogTitle);
+    const targetSlug = generateUniqueBlogSlug(slugSource, existing.id);
 
     db.prepare(`
       UPDATE blogs SET
@@ -1974,11 +2005,12 @@ adminRouter.put('/blogs/:id', requireAdminAuth, (req, res) => {
         content = ?,
         featured = ?,
         display_order = ?,
+        status = ?,
         is_active = ?,
         updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `).run(
-      title !== undefined ? title.trim() : existing.title,
+      blogTitle,
       targetSlug,
       excerpt !== undefined ? excerpt.trim() : existing.excerpt,
       category !== undefined ? category : existing.category,
@@ -1992,17 +2024,26 @@ adminRouter.put('/blogs/:id', requireAdminAuth, (req, res) => {
       content !== undefined ? (typeof content === 'string' ? content : JSON.stringify(content)) : existing.content,
       featured !== undefined ? (featured ? 1 : 0) : existing.featured,
       display_order !== undefined ? display_order : existing.display_order,
-      is_active !== undefined ? (is_active ? 1 : 0) : existing.is_active,
+      targetStatus,
+      effectiveActive,
       id
     );
+
+    const updatedRow = db.prepare('SELECT * FROM blogs WHERE id = ?').get(id);
 
     // Audit Log
     db.prepare(`
       INSERT INTO audit_logs (action, details, admin_user)
       VALUES (?, ?, ?)
-    `).run('UPDATE_BLOG', `Updated blog: "${title || existing.title}" (ID: ${id})`, 'Admin');
+    `).run('UPDATE_BLOG', `${targetStatus === 'draft' ? 'Saved draft' : 'Updated'} blog: "${blogTitle}" (ID: ${id})`, 'Admin');
 
-    res.json({ success: true, message: 'Blog post updated successfully' });
+    res.json({
+      success: true,
+      status: targetStatus,
+      slug: targetSlug,
+      blog: formatAdminBlogRow(updatedRow),
+      message: targetStatus === 'draft' ? 'Blog saved as draft successfully' : 'Blog post updated successfully'
+    });
   } catch (err) {
     console.error('Error updating blog:', err);
     res.status(500).json({ success: false, error: err.message || 'Failed to update blog post' });

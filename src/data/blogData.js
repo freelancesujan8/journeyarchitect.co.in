@@ -1,5 +1,6 @@
 export const BLOG_CATEGORIES = [
   "All Guides",
+  "Pilgrimage & Spiritual Journeys",
   "North Bengal & Darjeeling",
   "Sikkim & Silk Route",
   "Sundarbans & Wildlife",

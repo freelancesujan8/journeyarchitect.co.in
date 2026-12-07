@@ -261,6 +261,9 @@ export function initDatabase() {
   if (!packageCols.includes('meals_info')) {
     db.exec(`ALTER TABLE packages ADD COLUMN meals_info TEXT;`);
   }
+  if (!packageCols.includes('faqs')) {
+    db.exec(`ALTER TABLE packages ADD COLUMN faqs TEXT DEFAULT '[]';`);
+  }
 
   // 2. Customers table
   db.exec(`
@@ -460,11 +463,17 @@ export function initDatabase() {
       content TEXT DEFAULT '{}',
       featured INTEGER DEFAULT 0,
       display_order INTEGER DEFAULT 1,
+      status TEXT DEFAULT 'published',
       is_active INTEGER DEFAULT 1,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
   `);
+
+  const blogCols = db.prepare('PRAGMA table_info(blogs)').all().map(c => c.name);
+  if (!blogCols.includes('status')) {
+    db.exec(`ALTER TABLE blogs ADD COLUMN status TEXT DEFAULT 'published';`);
+  }
 
   // 12. Catering Leads table
   db.exec(`
@@ -535,7 +544,8 @@ export function initDatabase() {
     CREATE TABLE IF NOT EXISTS calendar_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       title TEXT NOT NULL,
-      event_date TEXT NOT NULL,          -- Format 'YYYY-MM-DD'
+      event_date TEXT NOT NULL,          -- Start Date Format 'YYYY-MM-DD'
+      end_date TEXT DEFAULT '',          -- End Date Format 'YYYY-MM-DD'
       start_time TEXT DEFAULT '',        -- e.g. '09:30'
       end_time TEXT DEFAULT '',          -- e.g. '11:00'
       is_all_day INTEGER DEFAULT 1,      -- 1 for all-day, 0 for timed
@@ -551,6 +561,14 @@ export function initDatabase() {
     CREATE INDEX IF NOT EXISTS idx_calendar_events_date ON calendar_events(event_date);
     CREATE INDEX IF NOT EXISTS idx_calendar_events_category ON calendar_events(category);
     CREATE INDEX IF NOT EXISTS idx_calendar_events_status ON calendar_events(status);
+  `);
+
+  const calCols = db.prepare('PRAGMA table_info(calendar_events)').all().map(c => c.name);
+  if (!calCols.includes('end_date')) {
+    db.exec(`ALTER TABLE calendar_events ADD COLUMN end_date TEXT DEFAULT '';`);
+  }
+
+  db.exec(`
 
     -- 16. Homestays table
     CREATE TABLE IF NOT EXISTS homestays (

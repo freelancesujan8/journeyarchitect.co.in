@@ -318,26 +318,34 @@ export default function AdminDashboardPage({ onNavigate }) {
   const [isBlogModalOpen, setIsBlogModalOpen] = useState(false);
   const [editingBlog, setEditingBlog] = useState(null);
   const [blogForm, setBlogForm] = useState(getInitialBlogForm());
+  const [savingBlogMode, setSavingBlogMode] = useState(''); // '', 'draft', 'publish'
+  const [blogDraftNotice, setBlogDraftNotice] = useState('');
+  const [blogAutosaveRestored, setBlogAutosaveRestored] = useState(false);
+  const [hasUnsavedBlogChanges, setHasUnsavedBlogChanges] = useState(false);
+  const [uploadingBlogSectionIdx, setUploadingBlogSectionIdx] = useState(null);
+  const [sectionImageUrlInputs, setSectionImageUrlInputs] = useState({});
+  const skipNextBlogAutosaveRef = useRef(false);
 
   function getInitialBlogForm() {
     return {
       title: '',
       slug: '',
-      category: 'Himalayas & Hills',
+      category: 'Pilgrimage & Spiritual Journeys',
       excerpt: '',
       hero_image: 'https://images.unsplash.com/photo-1544735716-392fe2489ffa?auto=format&fit=crop&w=1200&q=80',
       author_name: 'Sudipta Nandi',
       author_role: 'Founder & Lead Travel Planner',
-      author_avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80',
+      author_avatar: 'SN',
       published_date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
       read_time: '5 min read',
       tags_input: 'Travel Guide, North Bengal, Himalayas',
       intro: '',
       sections: [
-        { title: 'Overview & Highlights', content: '' }
+        { title: 'Overview & Highlights', content: '', images: [] }
       ],
       tips_input: 'Carry valid photo ID\nPack comfortable footwear\nKeep copies of travel itinerary',
       featured: false,
+      status: 'published',
       is_active: 1
     };
   }
@@ -448,7 +456,8 @@ export default function AdminDashboardPage({ onNavigate }) {
       itinerary: [
         { day: 1, title: 'Arrival & Scenic Transfer', activities: 'Pickup from NJP/Bagdogra and scenic drive to hotel. Evening walk around the local market.', meals: 'Dinner', stay: 'Hotel / Homestay' },
         { day: 2, title: 'Local Sightseeing & Viewpoints', activities: 'Full day sightseeing of key attractions, sunrise viewpoints, and heritage points.', meals: 'Breakfast, Dinner', stay: 'Hotel / Homestay' }
-      ]
+      ],
+      faqs: []
     };
   }
 
@@ -727,6 +736,17 @@ export default function AdminDashboardPage({ onNavigate }) {
       ];
     }
 
+    let safeFaqs = [];
+    if (Array.isArray(pkg.faqs)) {
+      safeFaqs = pkg.faqs;
+    } else if (typeof pkg.faqs === 'string') {
+      try { safeFaqs = JSON.parse(pkg.faqs); } catch { safeFaqs = []; }
+    }
+    safeFaqs = (safeFaqs || []).map((f) => ({
+      question: f.question || f.q || '',
+      answer: f.answer || f.a || ''
+    }));
+
     const dbFormState = {
       ...getInitialPackageForm(),
       ...pkg,
@@ -734,6 +754,7 @@ export default function AdminDashboardPage({ onNavigate }) {
       inclusions: safeInclusions,
       exclusions: safeExclusions,
       itinerary: safeItinerary,
+      faqs: safeFaqs,
       start_date: pkg.start_date || '',
       end_date: pkg.end_date || ''
     };
@@ -918,6 +939,29 @@ export default function AdminDashboardPage({ onNavigate }) {
     } catch (err) {
       alert('Error updating status: ' + err.message);
     }
+  };
+
+  const handleAddPackageFaq = () => {
+    setPackageForm((prev) => ({
+      ...prev,
+      faqs: [...(prev.faqs || []), { question: '', answer: '' }]
+    }));
+  };
+
+  const handleUpdatePackageFaq = (index, field, value) => {
+    setPackageForm((prev) => {
+      const updated = [...(prev.faqs || [])];
+      if (!updated[index]) return prev;
+      updated[index] = { ...updated[index], [field]: value };
+      return { ...prev, faqs: updated };
+    });
+  };
+
+  const handleRemovePackageFaq = (index) => {
+    setPackageForm((prev) => ({
+      ...prev,
+      faqs: (prev.faqs || []).filter((_, i) => i !== index)
+    }));
   };
 
   // Itinerary helper inside Package Form
@@ -1160,14 +1204,71 @@ export default function AdminDashboardPage({ onNavigate }) {
 
   // ================= 3B. BLOG POST MANAGEMENT HANDLERS =================
 
+  const getBlogAutosaveKey = (blogId) => `ja_blog_autosave_${blogId || 'new'}`;
+
+  const clearBlogAutosave = (blogId) => {
+    try {
+      localStorage.removeItem(getBlogAutosaveKey(blogId));
+    } catch { /* ignore */ }
+  };
+
+  useEffect(() => {
+    if (!isBlogModalOpen) return;
+    if (skipNextBlogAutosaveRef.current) {
+      skipNextBlogAutosaveRef.current = false;
+      return;
+    }
+    setHasUnsavedBlogChanges(true);
+    const key = getBlogAutosaveKey(editingBlog?.id);
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem(key, JSON.stringify({
+          blogForm,
+          editingBlogId: editingBlog?.id || null,
+          savedAt: new Date().toISOString()
+        }));
+      } catch { /* ignore */ }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [blogForm, isBlogModalOpen, editingBlog?.id]);
+
+  useEffect(() => {
+    if (!isBlogModalOpen || !hasUnsavedBlogChanges) return;
+    const handleBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isBlogModalOpen, hasUnsavedBlogChanges]);
+
   const handleOpenNewBlogModal = () => {
+    skipNextBlogAutosaveRef.current = true;
     setEditingBlog(null);
+    setBlogDraftNotice('');
+    setBlogAutosaveRestored(false);
+    setHasUnsavedBlogChanges(false);
+    setSectionImageUrlInputs({});
+
+    try {
+      const savedRaw = localStorage.getItem(getBlogAutosaveKey('new'));
+      if (savedRaw) {
+        const parsed = JSON.parse(savedRaw);
+        if (parsed?.blogForm) {
+          setBlogForm({ ...getInitialBlogForm(), ...parsed.blogForm });
+          setBlogAutosaveRestored(true);
+          setHasUnsavedBlogChanges(true);
+          setIsBlogModalOpen(true);
+          return;
+        }
+      }
+    } catch { /* ignore */ }
+
     setBlogForm(getInitialBlogForm());
     setIsBlogModalOpen(true);
   };
 
   const handleEditBlog = (blog) => {
-    setEditingBlog(blog);
     let tagsInput = '';
     if (Array.isArray(blog.tags)) {
       tagsInput = blog.tags.join(', ');
@@ -1181,7 +1282,7 @@ export default function AdminDashboardPage({ onNavigate }) {
     }
 
     let intro = '';
-    let sections = [{ title: 'Overview & Highlights', content: '' }];
+    let sections = [{ title: 'Overview & Highlights', content: '', images: [] }];
     let tipsInput = '';
 
     if (blog.content) {
@@ -1192,43 +1293,104 @@ export default function AdminDashboardPage({ onNavigate }) {
         } catch {}
       }
       if (contentObj) {
-        intro = contentObj.intro || '';
+        intro = contentObj.intro || contentObj.introduction || '';
         if (Array.isArray(contentObj.sections) && contentObj.sections.length > 0) {
-          sections = contentObj.sections;
+          sections = contentObj.sections.map((s) => ({
+            title: s.title || s.heading || '',
+            content: s.content || s.text || '',
+            images: Array.isArray(s.images) && s.images.length > 0
+              ? s.images
+              : (s.image_url || s.image ? [s.image_url || s.image] : [])
+          }));
         }
-        if (Array.isArray(contentObj.tips)) {
-          tipsInput = contentObj.tips.join('\n');
+        const tipArr = Array.isArray(contentObj.tips)
+          ? contentObj.tips
+          : (Array.isArray(contentObj.quickTips) ? contentObj.quickTips : []);
+        if (tipArr.length > 0) {
+          tipsInput = tipArr.join('\n');
         }
       }
     }
 
-    setBlogForm({
+    const dbFormState = {
       title: blog.title || '',
       slug: blog.slug || '',
-      category: blog.category || 'Himalayas & Hills',
+      category: blog.category || 'Pilgrimage & Spiritual Journeys',
       excerpt: blog.excerpt || '',
-      hero_image: blog.hero_image || 'https://images.unsplash.com/photo-1544735716-392fe2489ffa?auto=format&fit=crop&w=1200&q=80',
-      author_name: blog.author_name || 'Sudipta Nandi',
-      author_role: blog.author_role || 'Founder & Lead Travel Planner',
-      author_avatar: blog.author_avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80',
-      published_date: blog.published_date || new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-      read_time: blog.read_time || '5 min read',
+      hero_image: blog.hero_image || blog.heroImage || 'https://images.unsplash.com/photo-1544735716-392fe2489ffa?auto=format&fit=crop&w=1200&q=80',
+      author_name: blog.author_name || blog.author?.name || 'Sudipta Nandi',
+      author_role: blog.author_role || blog.author?.role || 'Founder & Lead Travel Planner',
+      author_avatar: blog.author_avatar || blog.author?.avatar || 'SN',
+      published_date: blog.published_date || blog.publishedDate || new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+      read_time: blog.read_time || blog.readTime || '5 min read',
       tags_input: tagsInput,
       intro,
       sections,
       tips_input: tipsInput,
       featured: !!blog.featured,
+      status: blog.status || (blog.is_active ? 'published' : 'draft'),
       is_active: blog.is_active !== undefined ? (blog.is_active ? 1 : 0) : 1
-    });
+    };
+
+    skipNextBlogAutosaveRef.current = true;
+    setEditingBlog(blog);
+    setBlogDraftNotice('');
+    setBlogAutosaveRestored(false);
+    setHasUnsavedBlogChanges(false);
+    setSectionImageUrlInputs({});
+
+    try {
+      const savedRaw = localStorage.getItem(getBlogAutosaveKey(blog.id));
+      if (savedRaw) {
+        const parsed = JSON.parse(savedRaw);
+        if (parsed?.blogForm) {
+          setBlogForm({ ...dbFormState, ...parsed.blogForm });
+          setBlogAutosaveRestored(true);
+          setHasUnsavedBlogChanges(true);
+          setIsBlogModalOpen(true);
+          return;
+        }
+      }
+    } catch { /* ignore */ }
+
+    setBlogForm(dbFormState);
     setIsBlogModalOpen(true);
   };
 
-  const handleSaveBlog = async (e) => {
-    e.preventDefault();
-    if (!blogForm.title.trim()) {
+  const handleResetBlogForm = () => {
+    skipNextBlogAutosaveRef.current = true;
+    clearBlogAutosave(editingBlog?.id);
+    setBlogAutosaveRestored(false);
+    setHasUnsavedBlogChanges(false);
+    if (editingBlog) {
+      handleEditBlog(editingBlog);
+    } else {
+      setBlogForm(getInitialBlogForm());
+    }
+  };
+
+  const handleCloseBlogModal = (forceDiscard = false) => {
+    if (hasUnsavedBlogChanges && !forceDiscard) {
+      const choice = window.confirm(
+        'You have unsaved changes in this blog! Your typed work is safely backed up locally.\n\nClick OK to close (local backup stays safe), or Cancel to stay and click "Save & Draft".'
+      );
+      if (!choice) return;
+    } else if (forceDiscard) {
+      clearBlogAutosave(editingBlog?.id);
+    }
+    setIsBlogModalOpen(false);
+  };
+
+  const handleSaveBlog = async (e, targetMode = 'publish') => {
+    if (e && typeof e.preventDefault === 'function') {
+      e.preventDefault();
+    }
+    const isDraft = targetMode === 'draft';
+    if (!isDraft && !blogForm.title.trim()) {
       alert('Please enter a blog title.');
       return;
     }
+    setSavingBlogMode(isDraft ? 'draft' : 'publish');
     try {
       const tags = (blogForm.tags_input || '')
         .split(',')
@@ -1240,15 +1402,31 @@ export default function AdminDashboardPage({ onNavigate }) {
         .map(t => t.trim())
         .filter(Boolean);
 
+      const cleanedSections = (blogForm.sections || [])
+        .filter(s => s.title || s.content || (Array.isArray(s.images) && s.images.length > 0))
+        .map((s) => ({
+          title: s.title || '',
+          heading: s.title || '',
+          content: s.content || '',
+          text: s.content || '',
+          images: Array.isArray(s.images) ? s.images : [],
+          image_url: Array.isArray(s.images) && s.images[0] ? s.images[0] : (s.image_url || '')
+        }));
+
       const content = {
         intro: blogForm.intro,
-        sections: blogForm.sections.filter(s => s.title || s.content),
-        tips
+        introduction: blogForm.intro,
+        sections: cleanedSections,
+        tips,
+        quickTips: tips
       };
 
+      const targetStatus = isDraft ? 'draft' : 'published';
+      const targetActive = isDraft ? 0 : (blogForm.is_active ? 1 : 0);
+
       const payload = {
-        title: blogForm.title,
-        slug: blogForm.slug || blogForm.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, ''),
+        title: blogForm.title.trim() || (isDraft ? 'Untitled Draft Story' : ''),
+        slug: blogForm.slug || (blogForm.title ? blogForm.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') : ''),
         category: blogForm.category,
         excerpt: blogForm.excerpt,
         hero_image: blogForm.hero_image,
@@ -1260,20 +1438,78 @@ export default function AdminDashboardPage({ onNavigate }) {
         tags,
         content,
         featured: blogForm.featured ? 1 : 0,
-        is_active: blogForm.is_active ? 1 : 0
+        status: targetStatus,
+        is_active: targetActive
       };
 
       if (editingBlog) {
-        await ApiClient.updateAdminBlog(token, editingBlog.id, payload);
-        showFeedback(`Blog post "${payload.title}" updated successfully!`);
+        const res = await ApiClient.updateAdminBlog(token, editingBlog.id, payload);
+        clearBlogAutosave(editingBlog.id);
+        setBlogAutosaveRestored(false);
+        setHasUnsavedBlogChanges(false);
+
+        if (isDraft) {
+          const updatedBlog = res?.blog || { ...editingBlog, ...payload, status: 'draft', is_active: 0 };
+          skipNextBlogAutosaveRef.current = true;
+          setEditingBlog(updatedBlog);
+          setBlogForm((prev) => ({ ...prev, status: 'draft', is_active: 0, slug: updatedBlog.slug || prev.slug }));
+          const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          setBlogDraftNotice(`Saved as Draft to database at ${timeStr}. You can keep editing or close safely.`);
+          showFeedback(`Blog draft saved for "${updatedBlog.title || payload.title}"!`);
+          await loadDashboardData();
+        } else {
+          showFeedback(`Blog post "${payload.title}" updated & published!`);
+          setIsBlogModalOpen(false);
+          await loadDashboardData();
+        }
       } else {
-        await ApiClient.createAdminBlog(token, payload);
-        showFeedback(`New blog post "${payload.title}" published!`);
+        const res = await ApiClient.createAdminBlog(token, payload);
+        clearBlogAutosave('new');
+        setBlogAutosaveRestored(false);
+        setHasUnsavedBlogChanges(false);
+
+        if (isDraft) {
+          const savedDraftBlog = res?.blog || {
+            id: res.id,
+            blog_id: res.blog_id,
+            slug: res.slug,
+            ...payload,
+            status: 'draft',
+            is_active: 0
+          };
+          skipNextBlogAutosaveRef.current = true;
+          setEditingBlog(savedDraftBlog);
+          setBlogForm((prev) => ({
+            ...prev,
+            title: savedDraftBlog.title || prev.title,
+            slug: savedDraftBlog.slug || prev.slug,
+            status: 'draft',
+            is_active: 0
+          }));
+          const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          setBlogDraftNotice(`Saved as Draft to database at ${timeStr}. Further updates will save to this same draft.`);
+          showFeedback(`Blog draft "${savedDraftBlog.title}" saved!`);
+          await loadDashboardData();
+        } else {
+          showFeedback(`New blog post "${payload.title}" published!`);
+          setIsBlogModalOpen(false);
+          await loadDashboardData();
+        }
       }
-      setIsBlogModalOpen(false);
-      await loadDashboardData();
     } catch (err) {
       alert('Error saving blog: ' + err.message);
+    } finally {
+      setSavingBlogMode('');
+    }
+  };
+
+  const handleQuickPublishBlog = async (blog) => {
+    try {
+      await ApiClient.updateAdminBlog(token, blog.id, { status: 'published', is_active: 1 });
+      showFeedback(`Blog "${blog.title}" is now Published & Live!`);
+      await loadDashboardData();
+    } catch (err) {
+      alert('Error publishing blog: ' + err.message);
     }
   };
 
@@ -1301,7 +1537,7 @@ export default function AdminDashboardPage({ onNavigate }) {
   const handleAddBlogSection = () => {
     setBlogForm(prev => ({
       ...prev,
-      sections: [...prev.sections, { title: '', content: '' }]
+      sections: [...prev.sections, { title: '', content: '', images: [] }]
     }));
   };
 
@@ -1316,6 +1552,66 @@ export default function AdminDashboardPage({ onNavigate }) {
     setBlogForm(prev => {
       const nextSections = [...prev.sections];
       nextSections[idx] = { ...nextSections[idx], [field]: val };
+      return { ...prev, sections: nextSections };
+    });
+  };
+
+  const handleUploadBlogSectionPhotos = async (idx, e) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
+    setUploadingBlogSectionIdx(idx);
+    const uploadedUrls = [];
+    for (const file of files) {
+      try {
+        const res = await ApiClient.uploadAdminMedia(token, file);
+        if (res && res.url) {
+          uploadedUrls.push(res.url);
+        }
+      } catch (err) {
+        console.error('Error uploading section photo:', err);
+      }
+    }
+    if (uploadedUrls.length > 0) {
+      setBlogForm((prev) => {
+        const nextSections = [...prev.sections];
+        const target = nextSections[idx] || { title: '', content: '', images: [] };
+        nextSections[idx] = {
+          ...target,
+          images: [...(Array.isArray(target.images) ? target.images : []), ...uploadedUrls]
+        };
+        return { ...prev, sections: nextSections };
+      });
+      showFeedback(`Added ${uploadedUrls.length} photo(s) to Section #${idx + 1}!`);
+    }
+    setUploadingBlogSectionIdx(null);
+    e.target.value = '';
+  };
+
+  const handleAddBlogSectionImageUrl = (idx) => {
+    const url = (sectionImageUrlInputs[idx] || '').trim();
+    if (!url) return;
+    setBlogForm((prev) => {
+      const nextSections = [...prev.sections];
+      const target = nextSections[idx] || { title: '', content: '', images: [] };
+      nextSections[idx] = {
+        ...target,
+        images: [...(Array.isArray(target.images) ? target.images : []), url]
+      };
+      return { ...prev, sections: nextSections };
+    });
+    setSectionImageUrlInputs((prev) => ({ ...prev, [idx]: '' }));
+  };
+
+  const handleRemoveBlogSectionImage = (secIdx, imgIdx) => {
+    setBlogForm((prev) => {
+      const nextSections = [...prev.sections];
+      const target = nextSections[secIdx];
+      if (!target) return prev;
+      nextSections[secIdx] = {
+        ...target,
+        images: (target.images || []).filter((_, i) => i !== imgIdx)
+      };
       return { ...prev, sections: nextSections };
     });
   };
@@ -2304,6 +2600,13 @@ export default function AdminDashboardPage({ onNavigate }) {
                   style={{ padding: '8px 12px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem', fontWeight: 600 }}
                 >
                   <option value="ALL">All Categories</option>
+                  <option value="Pilgrimage & Spiritual Journeys">Pilgrimage & Spiritual Journeys</option>
+                  <option value="North Bengal & Darjeeling">North Bengal & Darjeeling</option>
+                  <option value="Sikkim & Silk Route">Sikkim & Silk Route</option>
+                  <option value="Sundarbans & Wildlife">Sundarbans & Wildlife</option>
+                  <option value="Sea Beaches & Odisha">Sea Beaches & Odisha</option>
+                  <option value="Food & Catering">Food & Catering</option>
+                  <option value="Travel Tips & Planning">Travel Tips & Planning</option>
                   <option value="Himalayas & Hills">Himalayas & Hills</option>
                   <option value="Wildlife & Deltas">Wildlife & Deltas</option>
                   <option value="Heritage & Pilgrimage">Heritage & Pilgrimage</option>
@@ -2353,10 +2656,15 @@ export default function AdminDashboardPage({ onNavigate }) {
                                 style={{ width: '56px', height: '42px', borderRadius: '6px', objectFit: 'cover', flexShrink: 0, border: '1px solid #E5E7EB' }}
                               />
                               <div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                   <strong style={{ fontSize: '0.9rem', color: 'var(--color-primary)' }}>
                                     {blog.title}
                                   </strong>
+                                  {(!isLive || blog.status === 'draft') && (
+                                    <span style={{ fontSize: '0.68rem', backgroundColor: '#FEF3C7', color: '#92400E', border: '1px solid #F59E0B', padding: '2px 7px', borderRadius: '10px', fontWeight: 800, textTransform: 'uppercase' }}>
+                                      Draft (Hidden)
+                                    </span>
+                                  )}
                                   {blog.featured ? (
                                     <span style={{ fontSize: '0.68rem', backgroundColor: 'rgba(244, 163, 64, 0.15)', color: '#B45309', padding: '2px 6px', borderRadius: '4px', fontWeight: 700 }}>
                                       ★ Featured
@@ -2407,8 +2715,18 @@ export default function AdminDashboardPage({ onNavigate }) {
 
                           <td style={{ padding: '12px', textAlign: 'right' }}>
                             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                              {(!isLive || blog.status === 'draft') && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickPublishBlog(blog)}
+                                  style={{ padding: '5px 10px', borderRadius: '6px', backgroundColor: '#DCFCE7', color: '#166534', border: '1px solid #86EFAC', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
+                                  title="Publish this blog live on website"
+                                >
+                                  Publish
+                                </button>
+                              )}
                               <a
-                                href={`/blog#${blog.slug}`}
+                                href={`/blog/${blog.slug}`}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 style={{ padding: '6px', borderRadius: '6px', backgroundColor: '#F3F4F6', color: '#4B5563', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
@@ -2579,7 +2897,7 @@ export default function AdminDashboardPage({ onNavigate }) {
                     <span style={{ fontSize: '0.78rem', color: 'var(--color-secondary)', fontWeight: 600, marginBottom: '6px' }}>
                       📍 {item.location || 'Bengal & Himalayas'} • Order: #{item.display_order || 0}
                     </span>
-                    <p style={{ fontSize: '0.8rem', color: '#6B7280', margin: '0 0 1rem 0', lineHeight: 1.4, flex: 1 }}>
+                    <p style={{ fontSize: '0.8rem', color: '#6B7280', margin: '0 0 1rem 0', lineHeight: 1.45, flex: 1, whiteSpace: 'pre-line' }}>
                       {item.caption || 'No caption provided.'}
                     </p>
 
@@ -5641,6 +5959,64 @@ export default function AdminDashboardPage({ onNavigate }) {
                 </div>
               </div>
 
+              {/* Package-Specific FAQs Builder */}
+              <div style={{ borderTop: '1px solid #E5E7EB', paddingTop: '1.25rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', flexWrap: 'wrap', gap: '8px' }}>
+                  <div>
+                    <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--color-primary)', margin: 0 }}>
+                      ❓ Package FAQs Builder ({(packageForm.faqs || []).length} FAQs)
+                    </h3>
+                    <span style={{ fontSize: '0.78rem', color: '#6B7280' }}>
+                      Add package-specific questions &amp; answers (shown on this tour&apos;s detail page).
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddPackageFaq}
+                    style={{ padding: '6px 12px', backgroundColor: '#EFF6FF', color: '#1D4ED8', border: '1px solid #BFDBFE', borderRadius: '6px', fontSize: '0.8rem', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    + Add FAQ
+                  </button>
+                </div>
+
+                {(packageForm.faqs || []).length === 0 ? (
+                  <div style={{ padding: '14px', border: '1px dashed #CBD5E1', borderRadius: '8px', textAlign: 'center', color: '#64748B', fontSize: '0.82rem', backgroundColor: '#F8FAFC' }}>
+                    No FAQs added for this tour yet. Click <strong>+ Add FAQ</strong> to add questions like Pickup timing, Train ticket info, Hotel rules, etc.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    {(packageForm.faqs || []).map((faq, fIdx) => (
+                      <div key={fIdx} style={{ padding: '12px', borderRadius: '8px', border: '1px solid #D1D5DB', backgroundColor: '#F9FAFB', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <span style={{ fontWeight: 800, color: 'var(--color-primary)', fontSize: '0.82rem' }}>FAQ #{fIdx + 1}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemovePackageFaq(fIdx)}
+                            style={{ background: 'none', border: 'none', color: '#EF4444', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
+                          >
+                            Remove FAQ
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          placeholder="Question (e.g. Is train ticket included in this package?)"
+                          value={faq.question || ''}
+                          onChange={(e) => handleUpdatePackageFaq(fIdx, 'question', e.target.value)}
+                          style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem', fontWeight: 600 }}
+                        />
+                        <textarea
+                          rows="2"
+                          placeholder="Detailed answer..."
+                          value={faq.answer || ''}
+                          onChange={(e) => handleUpdatePackageFaq(fIdx, 'answer', e.target.value)}
+                          style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {/* Live Interactive Package Card Preview in Modal */}
               <div style={{ border: '1px solid #E0E7FF', backgroundColor: '#F8FAFC', borderRadius: '12px', padding: '1.25rem', marginTop: '0.5rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
@@ -6399,26 +6775,62 @@ export default function AdminDashboardPage({ onNavigate }) {
       {/* Blog Post Editor Modal */}
       {isBlogModalOpen && (
         <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '1rem' }}>
-          <div style={{ backgroundColor: '#FFFFFF', borderRadius: '16px', maxWidth: '840px', width: '100%', maxHeight: '90vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', boxShadow: '0 24px 64px rgba(0,0,0,0.3)' }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ backgroundColor: '#FFFFFF', borderRadius: '16px', maxWidth: '860px', width: '100%', maxHeight: '90vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', boxShadow: '0 24px 64px rgba(0,0,0,0.3)' }}>
             {/* Modal Header */}
-            <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid #E5E7EB', display: 'flex', alignItems: 'center', justifyContent: 'space-between', position: 'sticky', top: 0, backgroundColor: '#FFFFFF', zIndex: 10 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid #E5E7EB', display: 'flex', alignItems: 'center', justifyContent: 'space-between', position: 'sticky', top: 0, backgroundColor: '#FFFFFF', zIndex: 10, gap: '12px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                 <BookOpen size={20} color="var(--color-secondary)" />
                 <h3 style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--color-primary)', margin: 0 }}>
                   {editingBlog ? `Edit Blog: ${editingBlog.title}` : 'Write New Travel Blog Story'}
                 </h3>
+                {(editingBlog?.status === 'draft' || blogForm.status === 'draft' || blogForm.is_active === 0) ? (
+                  <span style={{ padding: '3px 10px', borderRadius: '20px', fontSize: '0.72rem', fontWeight: 800, backgroundColor: '#FEF3C7', color: '#92400E', border: '1px solid #F59E0B', textTransform: 'uppercase' }}>
+                    Draft Mode
+                  </span>
+                ) : editingBlog ? (
+                  <span style={{ padding: '3px 10px', borderRadius: '20px', fontSize: '0.72rem', fontWeight: 800, backgroundColor: '#DCFCE7', color: '#166534', border: '1px solid #86EFAC', textTransform: 'uppercase' }}>
+                    Published
+                  </span>
+                ) : null}
               </div>
               <button
                 type="button"
-                onClick={() => setIsBlogModalOpen(false)}
+                onClick={() => handleCloseBlogModal(false)}
                 style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: '4px' }}
+                title="Close modal"
               >
                 <X size={20} />
               </button>
             </div>
 
+            {blogAutosaveRestored && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap', padding: '10px 14px', margin: '1rem 1.5rem 0 1.5rem', borderRadius: '8px', backgroundColor: '#EFF6FF', border: '1px solid #93C5FD', color: '#1E40AF', fontSize: '0.82rem', fontWeight: 600 }}>
+                <span>⚡ Unsaved blog edits were automatically restored!</span>
+                <button
+                  type="button"
+                  onClick={handleResetBlogForm}
+                  style={{ padding: '4px 10px', borderRadius: '6px', border: '1px solid #93C5FD', backgroundColor: '#FFFFFF', color: '#1D4ED8', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  Discard &amp; Reset
+                </button>
+              </div>
+            )}
+
+            {blogDraftNotice && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap', padding: '10px 14px', margin: '1rem 1.5rem 0 1.5rem', borderRadius: '8px', backgroundColor: '#ECFDF5', border: '1px solid #6EE7B7', color: '#065F46', fontSize: '0.82rem', fontWeight: 700 }}>
+                <span>✅ {blogDraftNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setIsBlogModalOpen(false)}
+                  style={{ padding: '4px 12px', borderRadius: '6px', border: '1px solid #34D399', backgroundColor: '#FFFFFF', color: '#065F46', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  Close &amp; View List
+                </button>
+              </div>
+            )}
+
             {/* Modal Form */}
-            <form onSubmit={handleSaveBlog} style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+            <form onSubmit={(e) => handleSaveBlog(e, 'publish')} style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: 'var(--color-primary)', marginBottom: '4px' }}>
@@ -6458,6 +6870,13 @@ export default function AdminDashboardPage({ onNavigate }) {
                     onChange={(e) => setBlogForm({ ...blogForm, category: e.target.value })}
                     style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.9rem' }}
                   >
+                    <option value="Pilgrimage & Spiritual Journeys">Pilgrimage & Spiritual Journeys</option>
+                    <option value="North Bengal & Darjeeling">North Bengal & Darjeeling</option>
+                    <option value="Sikkim & Silk Route">Sikkim & Silk Route</option>
+                    <option value="Sundarbans & Wildlife">Sundarbans & Wildlife</option>
+                    <option value="Sea Beaches & Odisha">Sea Beaches & Odisha</option>
+                    <option value="Food & Catering">Food & Catering</option>
+                    <option value="Travel Tips & Planning">Travel Tips & Planning</option>
                     <option value="Himalayas & Hills">Himalayas & Hills</option>
                     <option value="Wildlife & Deltas">Wildlife & Deltas</option>
                     <option value="Heritage & Pilgrimage">Heritage & Pilgrimage</option>
@@ -6619,6 +7038,92 @@ export default function AdminDashboardPage({ onNavigate }) {
                         onChange={(e) => handleUpdateBlogSection(idx, 'content', e.target.value)}
                         style={{ padding: '6px 10px', borderRadius: '4px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}
                       />
+
+                      {/* Per-Section Photo Upload & Management */}
+                      <div style={{ backgroundColor: '#FFFFFF', borderRadius: '6px', border: '1px dashed #CBD5E1', padding: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                          <span style={{ fontSize: '0.76rem', fontWeight: 700, color: '#334155', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                            <ImageIcon size={14} color="var(--color-secondary)" />
+                            <span>📸 Section #{idx + 1} Photos ({(sec.images || []).length})</span>
+                          </span>
+                          <label style={{
+                            padding: '5px 12px',
+                            backgroundColor: uploadingBlogSectionIdx === idx ? '#9CA3AF' : '#059669',
+                            color: '#FFFFFF',
+                            borderRadius: '5px',
+                            fontSize: '0.75rem',
+                            fontWeight: 700,
+                            cursor: uploadingBlogSectionIdx === idx ? 'not-allowed' : 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px'
+                          }}>
+                            <UploadCloud size={14} />
+                            <span>{uploadingBlogSectionIdx === idx ? 'Uploading...' : '+ Upload Photo(s)'}</span>
+                            <input
+                              type="file"
+                              multiple
+                              accept="image/*"
+                              disabled={uploadingBlogSectionIdx === idx}
+                              style={{ display: 'none' }}
+                              onChange={(e) => handleUploadBlogSectionPhotos(idx, e)}
+                            />
+                          </label>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: '6px' }}>
+                          <input
+                            type="url"
+                            placeholder="Or paste photo URL for this section (https://...)"
+                            value={sectionImageUrlInputs[idx] || ''}
+                            onChange={(e) => setSectionImageUrlInputs((prev) => ({ ...prev, [idx]: e.target.value }))}
+                            style={{ flex: 1, padding: '5px 8px', borderRadius: '4px', border: '1px solid #D1D5DB', fontSize: '0.78rem' }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleAddBlogSectionImageUrl(idx)}
+                            style={{ padding: '5px 10px', backgroundColor: 'var(--color-primary)', color: '#FFFFFF', border: 'none', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
+                          >
+                            + Add URL
+                          </button>
+                        </div>
+
+                        {Array.isArray(sec.images) && sec.images.length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '2px' }}>
+                            {sec.images.map((imgUrl, imgIdx) => (
+                              <div key={imgIdx} style={{ position: 'relative', width: '92px', height: '68px', borderRadius: '6px', overflow: 'hidden', border: '1px solid #CBD5E1', backgroundColor: '#F3F4F6' }}>
+                                <img
+                                  src={imgUrl}
+                                  alt={`Section ${idx + 1} img ${imgIdx + 1}`}
+                                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveBlogSectionImage(idx, imgIdx)}
+                                  title="Remove photo"
+                                  style={{
+                                    position: 'absolute',
+                                    top: '3px',
+                                    right: '3px',
+                                    width: '20px',
+                                    height: '20px',
+                                    borderRadius: '50%',
+                                    border: 'none',
+                                    backgroundColor: 'rgba(239, 68, 68, 0.92)',
+                                    color: '#FFFFFF',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  <X size={12} />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -6661,21 +7166,57 @@ export default function AdminDashboardPage({ onNavigate }) {
                 </label>
               </div>
 
-              {/* Submit / Cancel Buttons */}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '1rem', borderTop: '1px solid #E5E7EB' }}>
-                <button
-                  type="button"
-                  onClick={() => setIsBlogModalOpen(false)}
-                  style={{ padding: '10px 18px', borderRadius: '6px', backgroundColor: '#F3F4F6', color: '#4B5563', border: '1px solid #D1D5DB', fontWeight: 600, cursor: 'pointer' }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  style={{ padding: '10px 24px', borderRadius: '6px', backgroundColor: 'var(--color-secondary)', color: '#FFFFFF', border: 'none', fontWeight: 700, cursor: 'pointer', boxShadow: '0 2px 6px rgba(22, 124, 128, 0.25)' }}
-                >
-                  {editingBlog ? 'Save Changes' : 'Publish Blog Post'}
-                </button>
+              {/* Submit / Save & Draft / Cancel Buttons */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', paddingTop: '1rem', borderTop: '1px solid #E5E7EB' }}>
+                <div style={{ fontSize: '0.78rem', color: blogDraftNotice ? '#059669' : '#6B7280', fontWeight: 600 }}>
+                  {blogDraftNotice
+                    ? `✓ ${blogDraftNotice}`
+                    : hasUnsavedBlogChanges
+                      ? '● Auto-backup active locally (click Save & Draft to store on server)'
+                      : 'Ready to save draft or publish live'}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginLeft: 'auto' }}>
+                  <button
+                    type="button"
+                    disabled={Boolean(savingBlogMode)}
+                    onClick={() => handleCloseBlogModal(false)}
+                    style={{ padding: '10px 18px', borderRadius: '6px', backgroundColor: '#F3F4F6', color: '#4B5563', border: '1px solid #D1D5DB', fontWeight: 600, cursor: 'pointer' }}
+                  >
+                    {blogDraftNotice && !hasUnsavedBlogChanges ? 'Close' : 'Cancel'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(savingBlogMode)}
+                    onClick={() => handleSaveBlog(null, 'draft')}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '10px 18px',
+                      borderRadius: '6px',
+                      border: '1.5px solid #F59E0B',
+                      backgroundColor: '#FEF3C7',
+                      color: '#92400E',
+                      fontWeight: 700,
+                      cursor: savingBlogMode ? 'not-allowed' : 'pointer'
+                    }}
+                    title="Save blog progress as Draft without publishing live"
+                  >
+                    <Save size={16} />
+                    <span>{savingBlogMode === 'draft' ? 'Saving Draft...' : 'Save & Draft'}</span>
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={Boolean(savingBlogMode)}
+                    style={{ padding: '10px 24px', borderRadius: '6px', backgroundColor: 'var(--color-secondary)', color: '#FFFFFF', border: 'none', fontWeight: 700, cursor: savingBlogMode ? 'not-allowed' : 'pointer', boxShadow: '0 2px 6px rgba(22, 124, 128, 0.25)' }}
+                  >
+                    {savingBlogMode === 'publish'
+                      ? 'Publishing...'
+                      : (!editingBlog || editingBlog.status === 'draft' || !editingBlog.is_active)
+                        ? 'Publish Blog Post'
+                        : 'Save Changes'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>

@@ -3,7 +3,7 @@ import {
   Clock, MapPin, Check, X, Shield, Calendar, Users, AlertCircle,
   MessageCircle, Sparkles, Hotel, Car, Utensils, ChevronDown, ChevronUp,
   ArrowRight, Phone, Mail, Navigation, ShieldCheck, CheckCircle2,
-  CalendarCheck, Info
+  CalendarCheck, Info, HelpCircle
 } from 'lucide-react';
 import { SEOHead } from '../components/common/SEOHead';
 import { MasonryStreamGallery } from '../components/common/MasonryStreamGallery';
@@ -56,6 +56,7 @@ export default function PackageDetailPage({ slug, onNavigate }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [activeDay, setActiveDay] = useState(0);
+  const [openFaqIndex, setOpenFaqIndex] = useState(0);
 
   useEffect(() => {
     let isMounted = true;
@@ -465,6 +466,71 @@ export default function PackageDetailPage({ slug, onNavigate }) {
                   <p style={{ margin: 0 }}><strong>Cancellation & Rescheduling:</strong> {pkg.cancellation_policy || 'Free date rescheduling up to 7 days before departure. Advance booking amount is refundable as per standard policy.'}</p>
                 </div>
               </div>
+
+              {/* Package-Specific Frequently Asked Questions */}
+              {Array.isArray(pkg.faqs) && pkg.faqs.length > 0 && (
+                <div style={{ backgroundColor: '#FFFFFF', borderRadius: '16px', padding: '24px', border: '1px solid var(--color-border)', boxShadow: 'var(--shadow-sm)' }}>
+                  <h3 style={{ fontSize: '1.15rem', color: 'var(--color-primary)', fontWeight: 700, marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <HelpCircle size={19} color="var(--color-secondary)" />
+                    <span>Frequently Asked Questions (FAQs)</span>
+                  </h3>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    {pkg.faqs.map((faq, fIdx) => {
+                      const isOpen = openFaqIndex === fIdx;
+                      return (
+                        <div
+                          key={fIdx}
+                          style={{
+                            border: '1px solid',
+                            borderColor: isOpen ? 'var(--color-secondary)' : 'var(--color-border-light)',
+                            borderRadius: '10px',
+                            overflow: 'hidden',
+                            backgroundColor: isOpen ? 'rgba(22, 124, 128, 0.03)' : '#FFFFFF'
+                          }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setOpenFaqIndex(isOpen ? -1 : fIdx)}
+                            style={{
+                              width: '100%',
+                              padding: '14px 16px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '12px',
+                              background: 'none',
+                              border: 'none',
+                              textAlign: 'left',
+                              cursor: 'pointer',
+                              color: 'var(--color-primary)',
+                              fontWeight: 700,
+                              fontSize: '0.94rem'
+                            }}
+                          >
+                            <span>{faq.question || faq.q}</span>
+                            {isOpen ? <ChevronUp size={18} color="var(--color-secondary)" /> : <ChevronDown size={18} color="#6B7280" />}
+                          </button>
+                          {isOpen && (
+                            <div
+                              style={{
+                                padding: '0 16px 14px 16px',
+                                fontSize: '0.88rem',
+                                lineHeight: 1.65,
+                                color: 'var(--color-text-secondary)',
+                                whiteSpace: 'pre-line',
+                                borderTop: '1px solid var(--color-border-light)',
+                                paddingTop: '12px'
+                              }}
+                            >
+                              {faq.answer || faq.a}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* =========================================

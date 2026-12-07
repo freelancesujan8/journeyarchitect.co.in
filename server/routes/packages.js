@@ -24,7 +24,8 @@ function parsePackageJsonFields(pkg) {
     gallery_images: safeParseJson(pkg.gallery_images, []),
     inclusions: safeParseJson(pkg.inclusions, []),
     exclusions: safeParseJson(pkg.exclusions, []),
-    itinerary: safeParseJson(pkg.itinerary, [])
+    itinerary: safeParseJson(pkg.itinerary, []),
+    faqs: safeParseJson(pkg.faqs, [])
   };
 }
 

@@ -286,7 +286,7 @@ export function GalleryPage({ onOpenTripPlanner }) {
                   <div className="gallery-overlay">
                     <span className="gallery-overlay-badge">{item.categoryLabel}</span>
                     <h3 className="gallery-overlay-title">{item.title}</h3>
-                    <p style={{ color: 'rgba(255, 255, 255, 0.85)', fontSize: '0.8125rem', margin: '4px 0 0 0' }}>
+                    <p style={{ color: 'rgba(255, 255, 255, 0.85)', fontSize: '0.8125rem', margin: '4px 0 0 0', whiteSpace: 'pre-line', lineHeight: 1.5 }}>
                       {item.caption}
                     </p>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--color-accent)', fontSize: '0.78rem', marginTop: '8px' }}>
@@ -415,7 +415,7 @@ export function GalleryPage({ onOpenTripPlanner }) {
                 <span style={{ fontSize: '0.8rem', color: 'var(--color-accent)', textTransform: 'uppercase', fontWeight: 700 }}>
                   {activeVideoModal.location}
                 </span>
-                <p style={{ margin: '4px 0 0 0', fontSize: '0.875rem', color: 'rgba(255, 255, 255, 0.75)' }}>
+                <p style={{ margin: '4px 0 0 0', fontSize: '0.875rem', color: 'rgba(255, 255, 255, 0.75)', whiteSpace: 'pre-line', lineHeight: 1.5 }}>
                   {activeVideoModal.caption}
                 </p>
               </div>

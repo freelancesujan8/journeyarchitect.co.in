@@ -123,6 +123,12 @@ export function App() {
       );
     }
 
+    // 2B. Dynamic route: /blog/:slug
+    if (currentPath.startsWith('/blog/') && currentPath.length > 6) {
+      const slug = decodeURIComponent(currentPath.replace('/blog/', '').split('?')[0].split('#')[0]);
+      return <BlogPage initialSlug={slug} onOpenTripPlanner={handleOpenTripPlanner} navigate={navigate} />;
+    }
+
     // 3. Dynamic route: /book/:slug
     if (currentPath.startsWith('/book/') && currentPath.length > 6) {
       const slug = currentPath.replace('/book/', '').split('?')[0];
@@ -162,8 +168,10 @@ export function App() {
         return <ToursPage onOpenTripPlanner={handleOpenTripPlanner} navigate={navigate} />;
       case '/customized-tours':
         return <CustomizedToursPage onOpenTripPlanner={() => handleOpenTripPlanner('customized')} />;
-      case '/blog':
-        return <BlogPage onOpenTripPlanner={handleOpenTripPlanner} navigate={navigate} />;
+      case '/blog': {
+        const postSlug = new URLSearchParams(window.location.search).get('post') || '';
+        return <BlogPage initialSlug={postSlug} onOpenTripPlanner={handleOpenTripPlanner} navigate={navigate} />;
+      }
       case '/gallery':
         return <GalleryPage onOpenTripPlanner={() => handleOpenTripPlanner('holiday')} />;
       case '/reviews':

@@ -19,13 +19,17 @@ calendarRouter.get('/', (req, res) => {
     const params = [];
 
     if (month && /^\d{4}-\d{2}$/.test(month)) {
-      query += ' AND event_date LIKE ?';
-      params.push(`${month}%`);
+      const [yStr, mStr] = month.split('-');
+      const lastDay = new Date(parseInt(yStr, 10), parseInt(mStr, 10), 0).getDate();
+      const monthStart = `${month}-01`;
+      const monthEnd = `${month}-${String(lastDay).padStart(2, '0')}`;
+      query += " AND event_date <= ? AND COALESCE(NULLIF(end_date, ''), event_date) >= ?";
+      params.push(monthEnd, monthStart);
     } else if (startDate && endDate) {
-      query += ' AND event_date >= ? AND event_date <= ?';
-      params.push(startDate, endDate);
+      query += " AND event_date <= ? AND COALESCE(NULLIF(end_date, ''), event_date) >= ?";
+      params.push(endDate, startDate);
     } else if (startDate) {
-      query += ' AND event_date >= ?';
+      query += " AND COALESCE(NULLIF(end_date, ''), event_date) >= ?";
       params.push(startDate);
     }
 
@@ -75,8 +79,12 @@ calendarRouter.get('/summary', (req, res) => {
     const currentMonth = today.substring(0, 7);
 
     const totalEvents = db.prepare('SELECT COUNT(*) as count FROM calendar_events').get().count;
-    const monthEvents = db.prepare('SELECT COUNT(*) as count FROM calendar_events WHERE event_date LIKE ?').get(`${currentMonth}%`).count;
-    const todayEvents = db.prepare('SELECT COUNT(*) as count FROM calendar_events WHERE event_date = ?').get(today).count;
+    const [yStr, mStr] = currentMonth.split('-');
+    const lastDay = new Date(parseInt(yStr, 10), parseInt(mStr, 10), 0).getDate();
+    const monthStart = `${currentMonth}-01`;
+    const monthEnd = `${currentMonth}-${String(lastDay).padStart(2, '0')}`;
+    const monthEvents = db.prepare("SELECT COUNT(*) as count FROM calendar_events WHERE event_date <= ? AND COALESCE(NULLIF(end_date, ''), event_date) >= ?").get(monthEnd, monthStart).count;
+    const todayEvents = db.prepare("SELECT COUNT(*) as count FROM calendar_events WHERE ? >= event_date AND ? <= COALESCE(NULLIF(end_date, ''), event_date)").get(today, today).count;
     const pendingReminders = db.prepare("SELECT COUNT(*) as count FROM calendar_events WHERE status = 'pending' AND (category = 'reminder' OR category = 'note')").get().count;
     const urgentItems = db.prepare("SELECT COUNT(*) as count FROM calendar_events WHERE status = 'pending' AND priority = 'urgent'").get().count;
 
@@ -111,9 +119,9 @@ calendarRouter.get('/date/:date', (req, res) => {
 
     const events = db.prepare(`
       SELECT * FROM calendar_events 
-      WHERE event_date = ? 
+      WHERE ? >= event_date AND ? <= COALESCE(NULLIF(end_date, ''), event_date)
       ORDER BY is_all_day DESC, start_time ASC, id ASC
-    `).all(date);
+    `).all(date, date);
 
     res.json({
       success: true,
@@ -136,6 +144,7 @@ calendarRouter.post('/', (req, res) => {
     const {
       title,
       event_date,
+      end_date = '',
       start_time = '',
       end_time = '',
       is_all_day = 1,
@@ -151,15 +160,19 @@ calendarRouter.post('/', (req, res) => {
     }
 
     if (!event_date || !/^\d{4}-\d{2}-\d{2}$/.test(event_date)) {
-      return res.status(400).json({ success: false, error: 'Valid event date (YYYY-MM-DD) is required' });
+      return res.status(400).json({ success: false, error: 'Valid event start date (YYYY-MM-DD) is required' });
     }
+
+    const cleanEndDate = end_date && /^\d{4}-\d{2}-\d{2}$/.test(end_date)
+      ? (end_date >= event_date ? end_date : event_date)
+      : event_date;
 
     const stmt = db.prepare(`
       INSERT INTO calendar_events (
-        title, event_date, start_time, end_time, is_all_day,
+        title, event_date, end_date, start_time, end_time, is_all_day,
         category, priority, status, description, color, created_by
       ) VALUES (
-        @title, @event_date, @start_time, @end_time, @is_all_day,
+        @title, @event_date, @end_date, @start_time, @end_time, @is_all_day,
         @category, @priority, @status, @description, @color, 'Admin'
       )
     `);
@@ -167,6 +180,7 @@ calendarRouter.post('/', (req, res) => {
     const result = stmt.run({
       title: title.trim(),
       event_date,
+      end_date: cleanEndDate,
       start_time: start_time || '',
       end_time: end_time || '',
       is_all_day: is_all_day ? 1 : 0,
@@ -215,6 +229,7 @@ calendarRouter.put('/:id', (req, res) => {
     const {
       title,
       event_date,
+      end_date,
       start_time,
       end_time,
       is_all_day,
@@ -230,12 +245,23 @@ calendarRouter.put('/:id', (req, res) => {
     }
 
     if (event_date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(event_date)) {
-      return res.status(400).json({ success: false, error: 'Valid event date (YYYY-MM-DD) is required' });
+      return res.status(400).json({ success: false, error: 'Valid event start date (YYYY-MM-DD) is required' });
+    }
+
+    const nextStartDate = event_date !== undefined ? event_date : existing.event_date;
+    let nextEndDate = existing.end_date || nextStartDate;
+    if (end_date !== undefined) {
+      nextEndDate = end_date && /^\d{4}-\d{2}-\d{2}$/.test(end_date)
+        ? (end_date >= nextStartDate ? end_date : nextStartDate)
+        : nextStartDate;
+    } else if (nextEndDate < nextStartDate) {
+      nextEndDate = nextStartDate;
     }
 
     const updatedData = {
       title: title !== undefined ? title.trim() : existing.title,
-      event_date: event_date !== undefined ? event_date : existing.event_date,
+      event_date: nextStartDate,
+      end_date: nextEndDate,
       start_time: start_time !== undefined ? (start_time || '') : existing.start_time,
       end_time: end_time !== undefined ? (end_time || '') : existing.end_time,
       is_all_day: is_all_day !== undefined ? (is_all_day ? 1 : 0) : existing.is_all_day,
@@ -251,6 +277,7 @@ calendarRouter.put('/:id', (req, res) => {
       UPDATE calendar_events SET
         title = @title,
         event_date = @event_date,
+        end_date = @end_date,
         start_time = @start_time,
         end_time = @end_time,
         is_all_day = @is_all_day,
