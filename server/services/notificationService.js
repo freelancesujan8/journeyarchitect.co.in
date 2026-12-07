@@ -671,6 +671,63 @@ http://localhost:5173/admin
   },
 
   /**
+   * 6. Homestay Booking Alert
+   */
+  async sendHomestayBookingAlert({ booking, homestay }) {
+    const settings = getNotificationSettings();
+    const recipient = settings.booking_notification_email || 'sudiptajourneys@gmail.com';
+    const bookingRef = booking?.booking_id || 'HMS-REQ';
+    const stayName = booking?.homestay_name || homestay?.name || 'Homestay';
+
+    const subject = `🏡 New Homestay Booking Request: ${stayName} (${bookingRef}) — ${booking?.guest_name || 'Guest'}`;
+
+    const textContent = `
+New Homestay Booking Request!
+Booking Ref: ${bookingRef}
+Homestay: ${stayName} (${homestay?.location || ''})
+Guest Name: ${booking?.guest_name || ''}
+Phone: ${booking?.phone || ''}
+WhatsApp: ${booking?.whatsapp_number || booking?.phone || ''}
+Email: ${booking?.email || 'Not provided'}
+Check-in: ${booking?.check_in || ''}
+Check-out: ${booking?.check_out || ''}
+Nights: ${booking?.nights || 1} | Rooms: ${booking?.rooms_count || 1} | Guests: ${booking?.guests_count || 2}
+Total Amount: ₹${Number(booking?.total_amount || 0).toLocaleString('en-IN')}
+Advance to Block: ₹${Number(booking?.advance_amount || 0).toLocaleString('en-IN')}
+Special Requests: ${booking?.special_requests || 'None'}
+    `.trim();
+
+    const htmlContent = `
+<div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #E2E8F0; border-radius: 12px; overflow: hidden;">
+  <div style="background-color: #064E3B; padding: 24px; color: #FFFFFF; text-align: center;">
+    <span style="background-color: #F4A340; color: #0B1B2B; padding: 4px 12px; border-radius: 999px; font-size: 11px; font-weight: 800;">HOMESTAY RESERVATION REQUEST</span>
+    <h1 style="margin: 12px 0 4px 0; font-size: 20px;">${stayName}</h1>
+    <p style="margin: 0; font-size: 14px; color: #D1FAE5;">Booking ID: <strong>${bookingRef}</strong></p>
+  </div>
+  <div style="padding: 24px; color: #1E293B;">
+    <h3 style="margin: 0 0 10px 0; font-size: 16px;">Guest Contact</h3>
+    <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 14px; margin-bottom: 18px;">
+      <p style="margin: 0 0 6px 0; font-size: 14px;">👤 <strong>Name:</strong> ${booking?.guest_name || ''}</p>
+      <p style="margin: 0 0 6px 0; font-size: 14px;">📞 <strong>Phone:</strong> ${booking?.phone || ''}</p>
+      <p style="margin: 0 0 6px 0; font-size: 14px;">💬 <strong>WhatsApp:</strong> ${booking?.whatsapp_number || booking?.phone || ''}</p>
+      <p style="margin: 0; font-size: 14px;">✉️ <strong>Email:</strong> ${booking?.email || 'N/A'}</p>
+    </div>
+    <h3 style="margin: 0 0 10px 0; font-size: 16px;">Stay & Tariff Breakdown</h3>
+    <div style="background: #F0FDF4; border: 1px solid #BBF7D0; border-radius: 8px; padding: 14px;">
+      <p style="margin: 0 0 6px 0; font-size: 14px;">📅 <strong>Dates:</strong> ${booking?.check_in || ''} to ${booking?.check_out || ''} (${booking?.nights || 1} nights)</p>
+      <p style="margin: 0 0 6px 0; font-size: 14px;">🛏️ <strong>Rooms & Guests:</strong> ${booking?.rooms_count || 1} Room(s), ${booking?.guests_count || 2} Guest(s)</p>
+      <p style="margin: 0 0 6px 0; font-size: 14px;">💰 <strong>Total Stay Amount:</strong> ₹${Number(booking?.total_amount || 0).toLocaleString('en-IN')}</p>
+      <p style="margin: 0 0 6px 0; font-size: 14px;">💳 <strong>Advance to Block:</strong> ₹${Number(booking?.advance_amount || 0).toLocaleString('en-IN')}</p>
+      ${booking?.special_requests ? `<p style="margin: 0; font-size: 14px;">📝 <strong>Requests:</strong> ${booking.special_requests}</p>` : ''}
+    </div>
+  </div>
+</div>
+    `.trim();
+
+    return this.dispatchEmailDirectly({ recipient, subject, textContent, htmlContent, type: 'HOMESTAY_BOOKING' });
+  },
+
+  /**
    * Helper to dispatch email safely or log if SMTP not set
    */
   async dispatchEmailDirectly({ recipient, subject, textContent, htmlContent, type }) {

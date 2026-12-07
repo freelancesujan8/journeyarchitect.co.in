@@ -26,27 +26,24 @@ async function fetchJson(url, options = {}) {
   const defaultHeaders = {
     'Content-Type': 'application/json'
   };
+  const isGet = !options.method || options.method.toUpperCase() === 'GET';
+  const fetchOptions = {
+    ...options,
+    cache: options.cache || (isGet ? 'no-store' : undefined),
+    headers: {
+      ...defaultHeaders,
+      ...(options.headers || {})
+    }
+  };
 
   try {
-    const response = await fetch(`${API_BASE}${url}`, {
-      ...options,
-      headers: {
-        ...defaultHeaders,
-        ...(options.headers || {})
-      }
-    });
+    const response = await fetch(`${API_BASE}${url}`, fetchOptions);
     return await parseResponse(response);
   } catch (primaryErr) {
     // If connecting directly to port 5001 failed, attempt /api relative proxy
     if (API_BASE !== '/api') {
       try {
-        const response = await fetch(`/api${url}`, {
-          ...options,
-          headers: {
-            ...defaultHeaders,
-            ...(options.headers || {})
-          }
-        });
+        const response = await fetch(`/api${url}`, fetchOptions);
         return await parseResponse(response);
       } catch (fallbackErr) {
         // ignore fallback error and throw primary
@@ -464,8 +461,33 @@ export const ApiClient = {
   },
 
   // Admin Payments & Audit Logs
-  getAdminPayments: async (token, status = 'ALL') => {
-    return fetchJson(`/admin/payments?status=${encodeURIComponent(status)}`, {
+  getAdminPayments: async (token, status = 'ALL', search = '') => {
+    let url = `/admin/payments?status=${encodeURIComponent(status)}`;
+    if (search) url += `&search=${encodeURIComponent(search)}`;
+    return fetchJson(url, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+  },
+
+  createAdminPayment: async (token, paymentData) => {
+    return fetchJson('/admin/payments', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify(paymentData)
+    });
+  },
+
+  updateAdminPayment: async (token, id, paymentData) => {
+    return fetchJson(`/admin/payments/${id}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify(paymentData)
+    });
+  },
+
+  deleteAdminPayment: async (token, id) => {
+    return fetchJson(`/admin/payments/${id}`, {
+      method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` }
     });
   },
@@ -560,6 +582,52 @@ export const ApiClient = {
     });
   },
 
+  // Public & Admin Car Fleet Management
+  getCarFleet: async () => {
+    try {
+      return await fetchJson('/car-rental/fleet');
+    } catch (err) {
+      return { success: true, vehicles: [] };
+    }
+  },
+
+  getAdminCarFleet: async (token) => {
+    return fetchJson('/admin/car-fleet', {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+  },
+
+  createAdminCarFleet: async (token, vehicleData) => {
+    return fetchJson('/admin/car-fleet', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify(vehicleData)
+    });
+  },
+
+  updateAdminCarFleet: async (token, id, vehicleData) => {
+    return fetchJson(`/admin/car-fleet/${id}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify(vehicleData)
+    });
+  },
+
+  toggleAdminCarFleet: async (token, id, is_active) => {
+    return fetchJson(`/admin/car-fleet/${id}/toggle`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ is_active })
+    });
+  },
+
+  deleteAdminCarFleet: async (token, id) => {
+    return fetchJson(`/admin/car-fleet/${id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` }
+    });
+  },
+
   // Admin Car Rental Leads Management
   getAdminCarRentalLeads: async (token, status = 'ALL', search = '') => {
     let url = `/admin/car-rental-leads?status=${encodeURIComponent(status)}`;
@@ -569,8 +637,24 @@ export const ApiClient = {
     });
   },
 
+  createAdminCarRentalLead: async (token, leadData) => {
+    return fetchJson('/admin/car-rental-leads', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify(leadData)
+    });
+  },
+
+  updateAdminCarRentalLead: async (token, leadId, leadData) => {
+    return fetchJson(`/admin/car-rental-leads/${encodeURIComponent(leadId)}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify(leadData)
+    });
+  },
+
   updateAdminCarRentalLeadStatus: async (token, leadId, status, adminNotes = '') => {
-    return fetchJson(`/admin/car-rental-leads/${leadId}/status`, {
+    return fetchJson(`/admin/car-rental-leads/${encodeURIComponent(leadId)}/status`, {
       method: 'PUT',
       headers: { Authorization: `Bearer ${token}` },
       body: JSON.stringify({ status, adminNotes })
@@ -771,10 +855,13 @@ export const ApiClient = {
   },
 
   updateAdminHomestayBookingStatus: async (token, id, statusData) => {
+    const payload = typeof statusData === 'string'
+      ? { booking_status: statusData }
+      : statusData;
     return fetchJson(`/admin/homestays/bookings/${id}/status`, {
       method: 'PUT',
       headers: { Authorization: `Bearer ${token}` },
-      body: JSON.stringify(statusData)
+      body: JSON.stringify(payload)
     });
   },
 

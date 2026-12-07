@@ -334,12 +334,16 @@ export function initDatabase() {
     );
   `);
 
-  // 5. Payments table
+  // 5. Payments table (supports both booking-linked and standalone admin transactions)
   db.exec(`
     CREATE TABLE IF NOT EXISTS payments (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       payment_reference TEXT UNIQUE NOT NULL,
-      booking_id INTEGER NOT NULL,
+      booking_id INTEGER,
+      booking_ref TEXT DEFAULT '',
+      customer_name TEXT DEFAULT '',
+      customer_phone TEXT DEFAULT '',
+      payment_source TEXT DEFAULT 'Tour Package',
       gateway TEXT NOT NULL,
       gateway_order_id TEXT,
       gateway_payment_id TEXT,
@@ -352,9 +356,55 @@ export function initDatabase() {
       notes TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE CASCADE
+      FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE SET NULL
     );
   `);
+
+  // Safe migration for existing databases where payments.booking_id was NOT NULL
+  const paymentTableInfo = db.prepare('PRAGMA table_info(payments)').all();
+  const paymentColNames = paymentTableInfo.map(c => c.name);
+  const bookingIdCol = paymentTableInfo.find(c => c.name === 'booking_id');
+  if ((bookingIdCol && bookingIdCol.notnull === 1) || !paymentColNames.includes('payment_source')) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    const migratePayments = db.transaction(() => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS payments_migrated (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          payment_reference TEXT UNIQUE NOT NULL,
+          booking_id INTEGER,
+          booking_ref TEXT DEFAULT '',
+          customer_name TEXT DEFAULT '',
+          customer_phone TEXT DEFAULT '',
+          payment_source TEXT DEFAULT 'Tour Package',
+          gateway TEXT NOT NULL,
+          gateway_order_id TEXT,
+          gateway_payment_id TEXT,
+          amount REAL NOT NULL,
+          currency TEXT DEFAULT 'INR',
+          status TEXT NOT NULL DEFAULT 'PENDING',
+          payment_method TEXT,
+          raw_reference TEXT,
+          paid_at DATETIME,
+          notes TEXT,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE SET NULL
+        );
+        INSERT INTO payments_migrated (
+          id, payment_reference, booking_id, gateway, gateway_order_id, gateway_payment_id,
+          amount, currency, status, payment_method, raw_reference, paid_at, notes, created_at, updated_at
+        )
+        SELECT
+          id, payment_reference, booking_id, gateway, gateway_order_id, gateway_payment_id,
+          amount, currency, status, payment_method, raw_reference, paid_at, notes, created_at, updated_at
+        FROM payments;
+        DROP TABLE payments;
+        ALTER TABLE payments_migrated RENAME TO payments;
+      `);
+    });
+    migratePayments();
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
 
   // 6. Notifications table
   db.exec(`
@@ -516,6 +566,34 @@ export function initDatabase() {
       service_requirements TEXT,
       status TEXT NOT NULL DEFAULT 'New', -- 'New', 'Contacted', 'Confirmed', 'Completed', 'Cancelled'
       admin_notes TEXT,
+      quoted_price REAL DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  const carLeadCols = db.prepare('PRAGMA table_info(car_rental_leads)').all().map(c => c.name);
+  if (!carLeadCols.includes('quoted_price')) {
+    db.exec(`ALTER TABLE car_rental_leads ADD COLUMN quoted_price REAL DEFAULT 0;`);
+  }
+
+  // 13B. Car Fleet table (Admin managed vehicles with photos & pricing)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS car_fleet (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      car_id TEXT UNIQUE NOT NULL,
+      name TEXT NOT NULL,
+      category TEXT DEFAULT 'Sedan',
+      seats INTEGER DEFAULT 4,
+      ac_type TEXT DEFAULT 'AC',
+      fuel_type TEXT DEFAULT 'Diesel / Petrol',
+      price_per_day REAL NOT NULL DEFAULT 2500,
+      price_per_km REAL DEFAULT 14,
+      base_fare_label TEXT DEFAULT '8 Hrs / 80 Km Local or Outstation',
+      description TEXT DEFAULT '',
+      image_url TEXT NOT NULL,
+      display_order INTEGER DEFAULT 1,
+      is_active INTEGER DEFAULT 1,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
@@ -1259,6 +1337,30 @@ export function initDatabase() {
       ]),
       'HMS-003'
     );
+  }
+
+  // 18. Seed initial Car Fleet vehicles if never seeded
+  const carFleetSeeded = db.prepare("SELECT setting_value FROM site_settings WHERE setting_key = 'car_fleet_seeded'").get();
+  if (!carFleetSeeded) {
+    const fleetCount = db.prepare('SELECT COUNT(*) as count FROM car_fleet').get().count;
+    if (fleetCount === 0) {
+      const insertCar = db.prepare(`
+        INSERT INTO car_fleet (
+          car_id, name, category, seats, ac_type, fuel_type,
+          price_per_day, price_per_km, base_fare_label, description, image_url, display_order, is_active
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      const SEED_FLEET = [
+        ['CAR-001', 'Swift Dzire / Toyota Etios (AC Sedan)', 'Sedan (Dzire / Etios)', 4, 'Dual AC', 'Petrol / CNG', 2400, 13, '8 Hrs / 80 Km Kolkata or Airport Drop', 'Ideal comfortable 4-seater sedan with generous boot space for family drops, weekend trips, and airport transfers.', 'https://images.unsplash.com/photo-1549317661-bd32c8ce0db2?auto=format&fit=crop&w=800&q=80', 1, 1],
+        ['CAR-002', 'Toyota Innova Crysta / Maruti Ertiga (SUV)', 'Innova / Ertiga (SUV)', 7, 'Climate Control AC', 'Diesel', 3800, 18, 'Per Day Outstation / Hills Permitted', 'Spacious captain-seat SUV built for Darjeeling, Sikkim, and long family highway journeys with experienced mountain drivers.', 'https://images.unsplash.com/photo-1519641471654-76ce0107ad1b?auto=format&fit=crop&w=800&q=80', 2, 1],
+        ['CAR-003', 'Mahindra Scorpio / Bolero 4WD (Hills Special)', 'Hills 4WD SUV', 7, 'AC / Heater', 'Diesel', 4200, 20, 'Per Day High-Altitude Silk Route & North Sikkim', 'Heavy-duty mountain utility vehicle trusted for Old Silk Route, Zuluk, Sandakphu base, and Lachen-Lachung terrain.', 'https://images.unsplash.com/photo-1533473359331-0135ef1b58bf?auto=format&fit=crop&w=800&q=80', 3, 1],
+        ['CAR-004', 'Force Tempo Traveller (17 Seater Pushback)', 'Tempo Traveller / Mini-Bus', 17, 'Full Roof AC', 'Diesel', 6500, 28, 'Per Day Group / Corporate Picnic Charter', 'Pushback luxury recliner group coach with overhead luggage carrier, ideal for family picnics, school groups, and events.', 'https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?auto=format&fit=crop&w=800&q=80', 4, 1]
+      ];
+      for (const car of SEED_FLEET) {
+        insertCar.run(...car);
+      }
+    }
+    db.prepare("INSERT OR REPLACE INTO site_settings (setting_key, setting_value) VALUES ('car_fleet_seeded', '1')").run();
   }
 }
 

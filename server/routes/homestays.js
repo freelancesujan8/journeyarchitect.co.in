@@ -170,7 +170,9 @@ homestaysRouter.post('/book', async (req, res) => {
     const guests = parseInt(guests_count, 10) || 2;
     const pricePerNight = Number(homestay.price_per_night) || 1500;
     const totalAmount = pricePerNight * diffDays * rooms;
-    const advancePercent = homestay.booking_advance_percent || 25;
+    const advancePercent = (homestay.booking_advance_percent !== undefined && homestay.booking_advance_percent !== null)
+      ? Number(homestay.booking_advance_percent)
+      : 25;
     const advanceAmount = Math.round((totalAmount * advancePercent) / 100);
 
     // 3. Generate unique Booking ID
@@ -211,14 +213,35 @@ homestaysRouter.post('/book', async (req, res) => {
       special_requests.trim()
     );
 
-    // 5. Fire async notification
+    // Log to audit trail
     try {
-      if (NotificationService && NotificationService.sendGenericNotification) {
-        NotificationService.sendGenericNotification({
-          type: 'HOMESTAY_BOOKING',
-          recipient: process.env.BOOKING_NOTIFICATION_EMAIL || process.env.SMTP_USER || 'contact@journeyarchitect.co.in',
-          subject: `🏡 New Homestay Booking Request: ${homestay.name} (${bookingId})`,
-          textContent: `New Homestay Booking Request received!\n\nBooking ID: ${bookingId}\nHomestay: ${homestay.name} (${homestay.location})\nGuest: ${guest_name}\nPhone: ${phone}\nCheck-in: ${check_in}\nCheck-out: ${check_out} (${diffDays} night(s))\nGuests: ${guests} | Rooms: ${rooms}\nTotal Amount: ₹${totalAmount.toLocaleString('en-IN')}\nAdvance Required: ₹${advanceAmount.toLocaleString('en-IN')}\nNotes: ${special_requests || 'None'}`
+      db.prepare(`
+        INSERT INTO audit_logs (action, details, admin_user)
+        VALUES ('HOMESTAY_BOOKING', ?, ?)
+      `).run(`New homestay booking request ${bookingId} for "${homestay.name}" by ${guest_name.trim()} (${phone.trim()})`, guest_name.trim());
+    } catch {}
+
+    // 5. Fire async notification using NotificationService
+    try {
+      if (NotificationService && NotificationService.sendHomestayBookingAlert) {
+        NotificationService.sendHomestayBookingAlert({
+          booking: {
+            booking_id: bookingId,
+            homestay_name: homestay.name,
+            guest_name: guest_name.trim(),
+            phone: phone.trim(),
+            whatsapp_number: cleanWhatsapp,
+            email: email.trim(),
+            check_in,
+            check_out,
+            nights: diffDays,
+            guests_count: guests,
+            rooms_count: rooms,
+            total_amount: totalAmount,
+            advance_amount: advanceAmount,
+            special_requests: special_requests.trim()
+          },
+          homestay
         }).catch(() => {});
       }
     } catch (e) {}

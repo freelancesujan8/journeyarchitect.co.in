@@ -5,6 +5,25 @@ import { NotificationService } from '../services/notificationService.js';
 export const carRentalRouter = express.Router();
 
 /**
+ * GET /api/car-rental/fleet — Public active car fleet with images & rates
+ */
+carRentalRouter.get('/fleet', (req, res) => {
+  try {
+    const vehicles = db.prepare(`
+      SELECT id, car_id, name, category, seats, ac_type, fuel_type,
+             price_per_day, price_per_km, base_fare_label, description, image_url, display_order
+      FROM car_fleet
+      WHERE is_active = 1
+      ORDER BY display_order ASC, id ASC
+    `).all();
+    res.json({ success: true, count: vehicles.length, vehicles });
+  } catch (err) {
+    console.error('Error fetching car fleet:', err);
+    res.status(500).json({ success: false, error: 'Failed to load car fleet' });
+  }
+});
+
+/**
  * POST /api/car-rental/enquiry
  * Submit dedicated car rental service enquiry
  */

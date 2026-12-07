@@ -12,6 +12,7 @@ import { BUSINESS_CONFIG, getWhatsAppUrl, getPhoneCallUrl } from '../config/busi
 import { CateringEnquiryForm } from '../components/forms/CateringEnquiryForm';
 import { CarRentalEnquiryForm } from '../components/forms/CarRentalEnquiryForm';
 import { CuisineWeServeSection } from '../components/catering/CuisineWeServeSection';
+import { CarFleetSection } from '../components/services/CarFleetSection';
 
 const ICONS_MAP = {
   Compass: Compass,
@@ -29,6 +30,7 @@ const normalizeServiceSlug = (slug) => {
 export function ServicesDetailPage({ initialServiceSlug = 'tour-and-travel', onOpenTripPlanner, navigate }) {
   const [activeSlug, setActiveSlug] = useState(() => normalizeServiceSlug(initialServiceSlug));
   const [openFaqIndex, setOpenFaqIndex] = useState(0);
+  const [selectedFleetCar, setSelectedFleetCar] = useState('');
 
   useEffect(() => {
     if (initialServiceSlug) {
@@ -534,6 +536,17 @@ export function ServicesDetailPage({ initialServiceSlug = 'tour-and-travel', onO
             <CuisineWeServeSection />
           )}
 
+          {/* Car Fleet Showcase (Photos & Tariffs) */}
+          {activeService.slug === 'car-rental' && (
+            <CarFleetSection
+              onSelectVehicle={(car) => {
+                setSelectedFleetCar(car.name);
+                const el = document.getElementById('enquiry-form-section');
+                if (el) el.scrollIntoView({ behavior: 'smooth' });
+              }}
+            />
+          )}
+
           {/* Dedicated Service Enquiry Section */}
           <div style={{ marginTop: '4.5rem', paddingTop: '3.5rem', borderTop: '2px dashed var(--color-border)' }} id="enquiry-form-section">
             <SectionHeading
@@ -545,7 +558,7 @@ export function ServicesDetailPage({ initialServiceSlug = 'tour-and-travel', onO
 
             <div style={{ maxWidth: '960px', margin: '2.5rem auto 0 auto' }}>
               {(activeService.slug === 'catering' || activeService.slug === 'catering-services') && <CateringEnquiryForm />}
-              {activeService.slug === 'car-rental' && <CarRentalEnquiryForm />}
+              {activeService.slug === 'car-rental' && <CarRentalEnquiryForm selectedCarType={selectedFleetCar} />}
               {activeService.slug !== 'catering' && activeService.slug !== 'catering-services' && activeService.slug !== 'car-rental' && (
                 <div style={{ textAlign: 'center', backgroundColor: '#FFFFFF', padding: '3.5rem 2rem', borderRadius: 'var(--radius-xl)', border: '1px solid var(--color-border)', boxShadow: 'var(--shadow-md)' }}>
                   <div style={{ width: '60px', height: '60px', borderRadius: '50%', backgroundColor: 'var(--color-secondary-subtle)', color: 'var(--color-secondary)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.25rem' }}>

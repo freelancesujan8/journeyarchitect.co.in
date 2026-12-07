@@ -109,7 +109,9 @@ export function HomestaySection({ onOpenTripPlanner, navigate }) {
     const rooms = parseInt(bookingForm.rooms_count, 10) || 1;
     const pricePerNight = Number(selectedHomestay.price_per_night) || 0;
     const total = pricePerNight * diffDays * rooms;
-    const advancePercent = selectedHomestay.booking_advance_percent || 25;
+    const advancePercent = (selectedHomestay.booking_advance_percent !== undefined && selectedHomestay.booking_advance_percent !== null)
+      ? Number(selectedHomestay.booking_advance_percent)
+      : 25;
     const advance = Math.round((total * advancePercent) / 100);
 
     return { nights: diffDays, total, advance };
@@ -697,7 +699,7 @@ export function HomestaySection({ onOpenTripPlanner, navigate }) {
                       </strong>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', color: '#15803D' }}>
-                      <span>Advance to block room ({selectedHomestay.booking_advance_percent || 25}%):</span>
+                      <span>Advance to block room ({(selectedHomestay.booking_advance_percent !== undefined && selectedHomestay.booking_advance_percent !== null) ? selectedHomestay.booking_advance_percent : 25}%):</span>
                       <strong>₹{totals.advance.toLocaleString('en-IN')}</strong>
                     </div>
                   </div>

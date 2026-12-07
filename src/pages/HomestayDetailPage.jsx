@@ -122,8 +122,20 @@ export default function HomestayDetailPage({ slug, onNavigate, onOpenTripPlanner
 
   // Calculate nights, total and advance
   const calculateTotals = () => {
+    const resolvedAdvancePercent = (homestay?.booking_advance_percent !== undefined && homestay?.booking_advance_percent !== null)
+      ? Number(homestay.booking_advance_percent)
+      : 25;
+
     if (!bookingForm.check_in || !bookingForm.check_out || !homestay) {
-      return { nights: 1, total: homestay?.price_per_night || 0, advance: Math.round((homestay?.price_per_night || 0) * 0.25) };
+      const basePrice = Number(homestay?.price_per_night) || 0;
+      return {
+        nights: 1,
+        total: basePrice,
+        advance: Math.round((basePrice * resolvedAdvancePercent) / 100),
+        advancePercent: resolvedAdvancePercent,
+        pricePerNight: basePrice,
+        rooms: 1
+      };
     }
     const d1 = new Date(bookingForm.check_in);
     const d2 = new Date(bookingForm.check_out);
@@ -134,13 +146,12 @@ export default function HomestayDetailPage({ slug, onNavigate, onOpenTripPlanner
     const rooms = parseInt(bookingForm.rooms_count, 10) || 1;
     const pricePerNight = Number(homestay.price_per_night) || 1500;
     const total = nights * rooms * pricePerNight;
-    const advancePercent = homestay.booking_advance_percent || 25;
-    const advance = Math.round((total * advancePercent) / 100);
+    const advance = Math.round((total * resolvedAdvancePercent) / 100);
 
-    return { nights, total, advance, pricePerNight, rooms };
+    return { nights, total, advance, advancePercent: resolvedAdvancePercent, pricePerNight, rooms };
   };
 
-  const { nights, total, advance, pricePerNight, rooms } = calculateTotals();
+  const { nights, total, advance, advancePercent, pricePerNight, rooms } = calculateTotals();
 
   // Handle Booking Submission
   const handleBookingSubmit = async (e) => {
@@ -336,7 +347,7 @@ Hello Journey Architect team, I have submitted a booking request for this homest
               <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#64748B' }}> / night</span>
             </div>
             <div style={{ fontSize: '0.75rem', color: '#D97706', fontWeight: 700, marginTop: '4px' }}>
-              Only {homestay.booking_advance_percent || 25}% advance to reserve
+              Only {advancePercent}% advance to reserve
             </div>
           </div>
         </div>
@@ -796,7 +807,7 @@ Hello Journey Architect team, I have submitted a booking request for this homest
                   <span style={{ fontSize: '0.85rem', color: '#64748B', fontWeight: 600 }}>/ room night</span>
                 </div>
                 <div style={{ fontSize: '0.78rem', color: '#059669', fontWeight: 700, marginTop: '2px' }}>
-                  ✓ Instant Booking Request • Pay only {homestay.booking_advance_percent || 25}% advance to block
+                  ✓ Instant Booking Request • Pay only {advancePercent}% advance to block
                 </div>
               </div>
 
@@ -1006,7 +1017,7 @@ Hello Journey Architect team, I have submitted a booking request for this homest
                       <span style={{ color: '#059669' }}>₹{total.toLocaleString('en-IN')}</span>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: '#D97706', fontWeight: 700, marginTop: '4px' }}>
-                      <span>Advance to block (25%):</span>
+                      <span>Advance to block ({advancePercent}%):</span>
                       <span>₹{advance.toLocaleString('en-IN')}</span>
                     </div>
                   </div>

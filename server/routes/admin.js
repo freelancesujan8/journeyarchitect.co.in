@@ -393,6 +393,28 @@ adminRouter.delete('/catering-leads/:leadId', requireAdminAuth, (req, res) => {
    1C. CAR RENTAL LEADS MANAGEMENT
    ========================================================================= */
 
+function formatCarRentalLeadRow(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    dropoff_location: row.drop_location,
+    passengers: row.passengers_count,
+    special_requirements: row.service_requirements
+  };
+}
+
+function normalizeCarRentalLeadStatus(inputStatus) {
+  if (!inputStatus) return null;
+  const map = {
+    new: 'New',
+    contacted: 'Contacted',
+    confirmed: 'Confirmed',
+    completed: 'Completed',
+    cancelled: 'Cancelled'
+  };
+  return map[String(inputStatus).trim().toLowerCase()] || null;
+}
+
 /**
  * GET /api/admin/car-rental-leads
  */
@@ -402,8 +424,8 @@ adminRouter.get('/car-rental-leads', requireAdminAuth, (req, res) => {
     let query = `SELECT * FROM car_rental_leads WHERE 1=1`;
     const params = [];
 
-    if (status && status !== 'ALL') {
-      query += ` AND status = ?`;
+    if (status && status.toUpperCase() !== 'ALL') {
+      query += ` AND LOWER(status) = LOWER(?)`;
       params.push(status);
     }
 
@@ -413,13 +435,135 @@ adminRouter.get('/car-rental-leads', requireAdminAuth, (req, res) => {
       params.push(s, s, s, s, s, s, s);
     }
 
-    query += ` ORDER BY created_at DESC`;
+    query += ` ORDER BY created_at DESC, id DESC`;
 
-    const leads = db.prepare(query).all(...params);
+    const leads = db.prepare(query).all(...params).map(formatCarRentalLeadRow);
     res.json({ success: true, count: leads.length, leads });
   } catch (err) {
     console.error('Error fetching car rental leads:', err);
     res.status(500).json({ success: false, error: 'Failed to fetch car rental leads' });
+  }
+});
+
+/**
+ * POST /api/admin/car-rental-leads — Admin creates a new car rental booking/enquiry
+ */
+adminRouter.post('/car-rental-leads', requireAdminAuth, (req, res) => {
+  try {
+    const data = req.body || {};
+    if (!data.name || !String(data.name).trim()) {
+      return res.status(400).json({ success: false, error: 'Customer name is required.' });
+    }
+    if (!data.phone || !String(data.phone).trim()) {
+      return res.status(400).json({ success: false, error: 'Phone number is required.' });
+    }
+
+    const leadId = `CAR-LEAD-${Date.now().toString().slice(-6)}`;
+    const normalizedStatus = normalizeCarRentalLeadStatus(data.status) || 'New';
+    const dropLoc = (data.drop_location ?? data.dropoff_location ?? '').toString().trim() || 'Local / Sightseeing';
+    const pickupLoc = (data.pickup_location || '').toString().trim() || 'Kolkata';
+    const paxCount = parseInt(data.passengers_count ?? data.passengers, 10) || 2;
+    const quotedPrice = Number(data.quoted_price) || 0;
+
+    const result = db.prepare(`
+      INSERT INTO car_rental_leads (
+        lead_id, name, phone, whatsapp_number, email, travel_date, return_date,
+        pickup_location, drop_location, car_type, passengers_count, trip_type,
+        service_requirements, status, admin_notes, quoted_price
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      leadId,
+      String(data.name).trim(),
+      String(data.phone).trim(),
+      (data.whatsapp_number || data.phone).toString().trim(),
+      (data.email || '').toString().trim(),
+      data.travel_date || new Date().toISOString().slice(0, 10),
+      (data.return_date || '').toString().trim(),
+      pickupLoc,
+      dropLoc,
+      (data.car_type || 'Sedan (Dzire / Etios)').toString().trim(),
+      paxCount,
+      (data.trip_type || 'Outstation Round-Trip').toString().trim(),
+      (data.service_requirements ?? data.special_requirements ?? '').toString().trim(),
+      normalizedStatus,
+      (data.admin_notes || '').toString().trim(),
+      quotedPrice
+    );
+
+    const created = formatCarRentalLeadRow(db.prepare('SELECT * FROM car_rental_leads WHERE id = ?').get(result.lastInsertRowid));
+    res.json({ success: true, lead: created, message: `Car rental lead ${leadId} created successfully.` });
+  } catch (err) {
+    console.error('Error creating car rental lead:', err);
+    res.status(500).json({ success: false, error: 'Failed to create car rental lead: ' + err.message });
+  }
+});
+
+/**
+ * PUT /api/admin/car-rental-leads/:leadId — Update full car rental lead details
+ */
+adminRouter.put('/car-rental-leads/:leadId', requireAdminAuth, (req, res) => {
+  try {
+    const { leadId } = req.params;
+    const data = req.body || {};
+    const existing = db.prepare('SELECT * FROM car_rental_leads WHERE lead_id = ? OR id = ?').get(leadId, leadId);
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Car rental lead not found' });
+    }
+
+    const nextStatus = data.status ? (normalizeCarRentalLeadStatus(data.status) || existing.status) : existing.status;
+    const nextDrop = data.drop_location !== undefined
+      ? data.drop_location
+      : (data.dropoff_location !== undefined ? data.dropoff_location : existing.drop_location);
+    const nextPax = (data.passengers_count !== undefined || data.passengers !== undefined)
+      ? (parseInt(data.passengers_count ?? data.passengers, 10) || existing.passengers_count)
+      : existing.passengers_count;
+    const nextReq = data.service_requirements !== undefined
+      ? data.service_requirements
+      : (data.special_requirements !== undefined ? data.special_requirements : existing.service_requirements);
+
+    db.prepare(`
+      UPDATE car_rental_leads SET
+        name = ?,
+        phone = ?,
+        whatsapp_number = ?,
+        email = ?,
+        travel_date = ?,
+        return_date = ?,
+        pickup_location = ?,
+        drop_location = ?,
+        car_type = ?,
+        passengers_count = ?,
+        trip_type = ?,
+        service_requirements = ?,
+        status = ?,
+        admin_notes = ?,
+        quoted_price = ?,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(
+      data.name !== undefined ? String(data.name).trim() : existing.name,
+      data.phone !== undefined ? String(data.phone).trim() : existing.phone,
+      data.whatsapp_number !== undefined ? String(data.whatsapp_number).trim() : existing.whatsapp_number,
+      data.email !== undefined ? String(data.email).trim() : existing.email,
+      data.travel_date !== undefined ? data.travel_date : existing.travel_date,
+      data.return_date !== undefined ? data.return_date : existing.return_date,
+      data.pickup_location !== undefined ? String(data.pickup_location).trim() : existing.pickup_location,
+      nextDrop !== undefined ? String(nextDrop).trim() : existing.drop_location,
+      data.car_type !== undefined ? String(data.car_type).trim() : existing.car_type,
+      nextPax,
+      data.trip_type !== undefined ? String(data.trip_type).trim() : existing.trip_type,
+      nextReq !== undefined ? String(nextReq).trim() : existing.service_requirements,
+      nextStatus,
+      data.admin_notes !== undefined ? String(data.admin_notes).trim() : existing.admin_notes,
+      data.quoted_price !== undefined ? (Number(data.quoted_price) || 0) : (existing.quoted_price || 0),
+      existing.id
+    );
+
+    const updated = formatCarRentalLeadRow(db.prepare('SELECT * FROM car_rental_leads WHERE id = ?').get(existing.id));
+    res.json({ success: true, lead: updated, message: `Updated car rental lead ${existing.lead_id}` });
+  } catch (err) {
+    console.error('Error updating car rental lead:', err);
+    res.status(500).json({ success: false, error: 'Failed to update car rental lead: ' + err.message });
   }
 });
 
@@ -431,8 +575,8 @@ adminRouter.put('/car-rental-leads/:leadId/status', requireAdminAuth, (req, res)
     const { leadId } = req.params;
     const { status, adminNotes } = req.body;
 
-    const validStatuses = ['New', 'Contacted', 'Confirmed', 'Completed', 'Cancelled'];
-    if (!validStatuses.includes(status)) {
+    const normalized = normalizeCarRentalLeadStatus(status);
+    if (!normalized) {
       return res.status(400).json({ success: false, error: 'Invalid lead status' });
     }
 
@@ -443,14 +587,14 @@ adminRouter.put('/car-rental-leads/:leadId/status', requireAdminAuth, (req, res)
       UPDATE car_rental_leads
       SET status = ?, admin_notes = COALESCE(?, admin_notes), updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
-    `).run(status, adminNotes || null, lead.id);
+    `).run(normalized, adminNotes || null, lead.id);
 
     db.prepare(`
       INSERT INTO audit_logs (action, details, admin_user)
       VALUES ('UPDATE_CAR_RENTAL_LEAD', ?, 'Admin')
-    `).run(`Updated car rental lead ${lead.lead_id} status to ${status}`);
+    `).run(`Updated car rental lead ${lead.lead_id} status to ${normalized}`);
 
-    res.json({ success: true, message: `Lead status updated to ${status}` });
+    res.json({ success: true, status: normalized, message: `Lead status updated to ${normalized}` });
   } catch (err) {
     console.error('Error updating car rental lead status:', err);
     res.status(500).json({ success: false, error: 'Failed to update car rental lead status' });
@@ -476,6 +620,139 @@ adminRouter.delete('/car-rental-leads/:leadId', requireAdminAuth, (req, res) => 
   } catch (err) {
     console.error('Error deleting car rental lead:', err);
     res.status(500).json({ success: false, error: 'Failed to delete car rental lead' });
+  }
+});
+
+/* =========================================================================
+   1C-2. CAR FLEET MANAGEMENT (Add, Edit, Delete, Toggle Vehicles & Prices)
+   ========================================================================= */
+
+adminRouter.get('/car-fleet', requireAdminAuth, (req, res) => {
+  try {
+    const vehicles = db.prepare('SELECT * FROM car_fleet ORDER BY display_order ASC, id ASC').all();
+    res.json({ success: true, count: vehicles.length, vehicles });
+  } catch (err) {
+    console.error('Error fetching car fleet:', err);
+    res.status(500).json({ success: false, error: 'Failed to fetch car fleet' });
+  }
+});
+
+adminRouter.post('/car-fleet', requireAdminAuth, (req, res) => {
+  try {
+    const data = req.body || {};
+    if (!data.name || !String(data.name).trim()) {
+      return res.status(400).json({ success: false, error: 'Vehicle name is required.' });
+    }
+    if (!data.image_url || !String(data.image_url).trim()) {
+      return res.status(400).json({ success: false, error: 'Vehicle photo URL is required.' });
+    }
+
+    const carId = `CAR-${Date.now().toString().slice(-6)}`;
+    const result = db.prepare(`
+      INSERT INTO car_fleet (
+        car_id, name, category, seats, ac_type, fuel_type,
+        price_per_day, price_per_km, base_fare_label, description, image_url, display_order, is_active
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      carId,
+      String(data.name).trim(),
+      (data.category || 'Sedan').toString().trim(),
+      parseInt(data.seats, 10) || 4,
+      (data.ac_type || 'AC').toString().trim(),
+      (data.fuel_type || 'Diesel / Petrol').toString().trim(),
+      Number(data.price_per_day) || 2500,
+      Number(data.price_per_km) || 14,
+      (data.base_fare_label || 'Per Day / Outstation').toString().trim(),
+      (data.description || '').toString().trim(),
+      String(data.image_url).trim(),
+      parseInt(data.display_order, 10) || 1,
+      data.is_active !== undefined ? (data.is_active ? 1 : 0) : 1
+    );
+
+    const created = db.prepare('SELECT * FROM car_fleet WHERE id = ?').get(result.lastInsertRowid);
+    res.json({ success: true, id: result.lastInsertRowid, carId, vehicle: created, message: 'Vehicle added to fleet.' });
+  } catch (err) {
+    console.error('Error adding vehicle to fleet:', err);
+    res.status(500).json({ success: false, error: 'Failed to add vehicle: ' + err.message });
+  }
+});
+
+adminRouter.put('/car-fleet/:id', requireAdminAuth, (req, res) => {
+  try {
+    const { id } = req.params;
+    const data = req.body || {};
+    const existing = db.prepare('SELECT * FROM car_fleet WHERE id = ? OR car_id = ?').get(id, id);
+    if (!existing) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+
+    db.prepare(`
+      UPDATE car_fleet SET
+        name = ?,
+        category = ?,
+        seats = ?,
+        ac_type = ?,
+        fuel_type = ?,
+        price_per_day = ?,
+        price_per_km = ?,
+        base_fare_label = ?,
+        description = ?,
+        image_url = ?,
+        display_order = ?,
+        is_active = ?,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(
+      data.name !== undefined ? String(data.name).trim() : existing.name,
+      data.category !== undefined ? String(data.category).trim() : existing.category,
+      data.seats !== undefined ? (parseInt(data.seats, 10) || existing.seats) : existing.seats,
+      data.ac_type !== undefined ? String(data.ac_type).trim() : existing.ac_type,
+      data.fuel_type !== undefined ? String(data.fuel_type).trim() : existing.fuel_type,
+      data.price_per_day !== undefined ? Number(data.price_per_day) : existing.price_per_day,
+      data.price_per_km !== undefined ? Number(data.price_per_km) : existing.price_per_km,
+      data.base_fare_label !== undefined ? String(data.base_fare_label).trim() : existing.base_fare_label,
+      data.description !== undefined ? String(data.description).trim() : existing.description,
+      data.image_url !== undefined ? String(data.image_url).trim() : existing.image_url,
+      data.display_order !== undefined ? (parseInt(data.display_order, 10) || 1) : existing.display_order,
+      data.is_active !== undefined ? (data.is_active ? 1 : 0) : existing.is_active,
+      existing.id
+    );
+
+    const updated = db.prepare('SELECT * FROM car_fleet WHERE id = ?').get(existing.id);
+    res.json({ success: true, vehicle: updated, message: 'Vehicle details updated successfully.' });
+  } catch (err) {
+    console.error('Error updating vehicle:', err);
+    res.status(500).json({ success: false, error: 'Failed to update vehicle: ' + err.message });
+  }
+});
+
+adminRouter.post('/car-fleet/:id/toggle', requireAdminAuth, (req, res) => {
+  try {
+    const { id } = req.params;
+    const { is_active } = req.body || {};
+    const existing = db.prepare('SELECT * FROM car_fleet WHERE id = ? OR car_id = ?').get(id, id);
+    if (!existing) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+
+    const nextStatus = is_active !== undefined ? (is_active ? 1 : 0) : (existing.is_active ? 0 : 1);
+    db.prepare('UPDATE car_fleet SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+      .run(nextStatus, existing.id);
+
+    res.json({ success: true, is_active: nextStatus, message: `Vehicle ${nextStatus ? 'activated' : 'hidden'}.` });
+  } catch (err) {
+    console.error('Error toggling vehicle:', err);
+    res.status(500).json({ success: false, error: 'Failed to toggle vehicle status' });
+  }
+});
+
+adminRouter.delete('/car-fleet/:id', requireAdminAuth, (req, res) => {
+  try {
+    const { id } = req.params;
+    const existing = db.prepare('SELECT * FROM car_fleet WHERE id = ? OR car_id = ?').get(id, id);
+    if (!existing) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+
+    db.prepare('DELETE FROM car_fleet WHERE id = ?').run(existing.id);
+    res.json({ success: true, message: 'Vehicle removed from fleet.' });
+  } catch (err) {
+    console.error('Error deleting vehicle:', err);
+    res.status(500).json({ success: false, error: 'Failed to delete vehicle' });
   }
 });
 
@@ -921,6 +1198,23 @@ adminRouter.put('/packages/:id', requireAdminAuth, (req, res) => {
       WHERE id = ?
     `);
 
+    const DEFAULT_THUMB_PREFIX = 'https://images.unsplash.com/photo-1544735716-392fe2489ffa';
+    const rawThumb = data.thumbnail !== undefined ? String(data.thumbnail).trim() : (existing.thumbnail || '');
+    const rawFeat = data.featured_image !== undefined ? String(data.featured_image).trim() : (existing.featured_image || '');
+    const featChanged = rawFeat && rawFeat !== (existing.featured_image || '');
+    const thumbWasUnchangedOrDefault = rawThumb === (existing.thumbnail || '') &&
+      ((existing.thumbnail || '') === (existing.featured_image || '') || (existing.thumbnail || '').startsWith(DEFAULT_THUMB_PREFIX));
+    const thumbChanged = rawThumb && rawThumb !== (existing.thumbnail || '');
+    const featWasUnchangedOrDefault = rawFeat === (existing.featured_image || '') &&
+      ((existing.featured_image || '') === (existing.thumbnail || '') || (existing.featured_image || '').startsWith(DEFAULT_THUMB_PREFIX));
+
+    const finalThumbnail = (featChanged && thumbWasUnchangedOrDefault)
+      ? rawFeat
+      : (rawThumb || rawFeat || existing.thumbnail);
+    const finalFeaturedImage = (thumbChanged && featWasUnchangedOrDefault)
+      ? rawThumb
+      : (rawFeat || rawThumb || existing.featured_image);
+
     stmt.run(
       pkgName,
       slug,
@@ -928,8 +1222,8 @@ adminRouter.put('/packages/:id', requireAdminAuth, (req, res) => {
       data.tour_category || existing.tour_category,
       data.short_description !== undefined ? data.short_description : existing.short_description,
       data.description !== undefined ? data.description : existing.description,
-      data.thumbnail || existing.thumbnail,
-      data.featured_image || existing.featured_image,
+      finalThumbnail,
+      finalFeaturedImage,
       safeStringifyJson(data.gallery_images !== undefined ? data.gallery_images : safeParseJson(existing.gallery_images, [])),
       parseInt(data.duration_days, 10) || existing.duration_days || 4,
       !isNaN(parseInt(data.duration_nights, 10)) ? parseInt(data.duration_nights, 10) : (existing.duration_nights ?? 3),
@@ -1752,30 +2046,244 @@ adminRouter.get('/audit-logs', requireAdminAuth, (req, res) => {
   }
 });
 
+function syncLinkedBookingPayments(linkedBookingId) {
+  if (!linkedBookingId) return;
+  const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(linkedBookingId);
+  if (!booking) return;
+
+  const totalPaidRow = db.prepare(`
+    SELECT COALESCE(SUM(amount), 0) as totalPaid
+    FROM payments
+    WHERE booking_id = ? AND UPPER(status) = 'SUCCESS'
+  `).get(linkedBookingId);
+
+  const paidAmount = Number(totalPaidRow?.totalPaid || 0);
+  const remainingAmount = Math.max(0, Number(booking.total_amount || 0) - paidAmount);
+  const paymentStatus = remainingAmount <= 0 && paidAmount > 0 ? 'PAID' : (paidAmount > 0 ? 'PARTIAL' : 'PENDING');
+
+  db.prepare(`
+    UPDATE bookings
+    SET paid_amount = ?, remaining_amount = ?, payment_status = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE id = ?
+  `).run(paidAmount, remainingAmount, paymentStatus, linkedBookingId);
+}
+
 /**
  * GET /api/admin/payments
  */
 adminRouter.get('/payments', requireAdminAuth, (req, res) => {
   try {
-    const { status } = req.query;
+    const { status, search } = req.query;
     let query = `
-      SELECT p.*, b.booking_id, c.name as customer_name, c.phone as customer_phone
+      SELECT
+        p.*,
+        COALESCE(NULLIF(p.booking_ref, ''), b.booking_id, '-') as booking_id,
+        p.booking_id as linked_booking_db_id,
+        COALESCE(NULLIF(p.customer_name, ''), c.name, 'Direct Customer') as customer_name,
+        COALESCE(NULLIF(p.customer_phone, ''), c.phone, '') as customer_phone,
+        COALESCE(NULLIF(p.payment_source, ''), CASE WHEN p.booking_id IS NOT NULL THEN 'Tour Package' ELSE 'Direct Entry' END) as payment_source
       FROM payments p
-      JOIN bookings b ON p.booking_id = b.id
-      JOIN customers c ON b.customer_id = c.id
+      LEFT JOIN bookings b ON p.booking_id = b.id
+      LEFT JOIN customers c ON b.customer_id = c.id
       WHERE 1=1
     `;
     const params = [];
-    if (status && status !== 'ALL') {
-      query += ' AND p.status = ?';
+    if (status && status.toUpperCase() !== 'ALL') {
+      query += ' AND UPPER(p.status) = UPPER(?)';
       params.push(status);
     }
-    query += ' ORDER BY p.created_at DESC';
+    if (search && String(search).trim()) {
+      const q = `%${String(search).trim()}%`;
+      query += ` AND (
+        p.payment_reference LIKE ?
+        OR COALESCE(NULLIF(p.booking_ref, ''), b.booking_id, '') LIKE ?
+        OR COALESCE(NULLIF(p.customer_name, ''), c.name, '') LIKE ?
+        OR COALESCE(NULLIF(p.customer_phone, ''), c.phone, '') LIKE ?
+        OR COALESCE(p.notes, '') LIKE ?
+      )`;
+      params.push(q, q, q, q, q);
+    }
+    query += ' ORDER BY COALESCE(p.paid_at, p.created_at) DESC, p.id DESC';
     const payments = db.prepare(query).all(...params);
     res.json({ success: true, count: payments.length, payments });
   } catch (err) {
     console.error('Error fetching payments:', err);
     res.status(500).json({ success: false, error: 'Failed to fetch payments' });
+  }
+});
+
+/**
+ * POST /api/admin/payments — Record new payment transaction (booking-linked or standalone)
+ */
+adminRouter.post('/payments', requireAdminAuth, (req, res) => {
+  try {
+    const data = req.body || {};
+    const amount = Number(data.amount);
+    if (!amount || amount <= 0) {
+      return res.status(400).json({ success: false, error: 'Please enter a valid payment amount greater than 0.' });
+    }
+
+    const bookingRefInput = (data.booking_ref || data.booking_id || '').toString().trim();
+    let linkedBooking = null;
+    if (bookingRefInput) {
+      linkedBooking = db.prepare(`
+        SELECT b.*, c.name as c_name, c.phone as c_phone
+        FROM bookings b
+        LEFT JOIN customers c ON b.customer_id = c.id
+        WHERE b.booking_id = ? OR CAST(b.id AS TEXT) = ?
+      `).get(bookingRefInput, bookingRefInput);
+    }
+
+    const customerName = (data.customer_name || linkedBooking?.c_name || '').toString().trim();
+    if (!customerName) {
+      return res.status(400).json({ success: false, error: 'Customer name is required.' });
+    }
+
+    const paymentRef = (data.payment_reference || '').toString().trim() || `PAY-${Date.now().toString().slice(-8)}`;
+    const status = (data.status || 'SUCCESS').toString().toUpperCase();
+    const paymentMethod = (data.payment_method || 'upi').toString().toLowerCase();
+    const paymentSource = (data.payment_source || (linkedBooking ? 'Tour Package' : 'Direct / Custom')).toString().trim();
+    const paidAt = (data.paid_at || '').toString().trim() || new Date().toISOString().slice(0, 19).replace('T', ' ');
+
+    const tx = db.transaction(() => {
+      const result = db.prepare(`
+        INSERT INTO payments (
+          payment_reference, booking_id, booking_ref, customer_name, customer_phone, payment_source,
+          gateway, gateway_payment_id, amount, status, payment_method, paid_at, notes
+        ) VALUES (?, ?, ?, ?, ?, ?, 'admin_ledger', ?, ?, ?, ?, ?, ?)
+      `).run(
+        paymentRef,
+        linkedBooking ? linkedBooking.id : null,
+        bookingRefInput || (linkedBooking ? linkedBooking.booking_id : ''),
+        customerName,
+        (data.customer_phone || linkedBooking?.c_phone || '').toString().trim(),
+        paymentSource,
+        paymentRef,
+        amount,
+        status,
+        paymentMethod,
+        paidAt,
+        (data.notes || '').toString().trim()
+      );
+
+      if (linkedBooking) {
+        syncLinkedBookingPayments(linkedBooking.id);
+      }
+
+      db.prepare(`
+        INSERT INTO audit_logs (action, details, admin_user)
+        VALUES ('CREATE_PAYMENT_RECORD', ?, 'Admin')
+      `).run(`Recorded payment ${paymentRef} of ₹${amount} (${customerName})`);
+
+      return result.lastInsertRowid;
+    });
+
+    const newId = tx();
+    res.json({ success: true, id: newId, payment_reference: paymentRef, message: `Payment ${paymentRef} recorded successfully.` });
+  } catch (err) {
+    console.error('Error creating payment:', err);
+    res.status(500).json({ success: false, error: 'Failed to create payment: ' + err.message });
+  }
+});
+
+/**
+ * PUT /api/admin/payments/:id — Edit payment transaction or status
+ */
+adminRouter.put('/payments/:id', requireAdminAuth, (req, res) => {
+  try {
+    const { id } = req.params;
+    const data = req.body || {};
+    const existing = db.prepare('SELECT * FROM payments WHERE id = ? OR payment_reference = ?').get(id, id);
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Payment record not found.' });
+    }
+
+    const nextAmount = data.amount !== undefined ? Number(data.amount) : Number(existing.amount);
+    if (!nextAmount || nextAmount <= 0) {
+      return res.status(400).json({ success: false, error: 'Amount must be greater than 0.' });
+    }
+
+    const bookingRefInput = data.booking_ref !== undefined ? String(data.booking_ref).trim() : (existing.booking_ref || '');
+    let nextLinkedBookingId = existing.booking_id;
+    if (data.booking_ref !== undefined) {
+      if (!bookingRefInput) {
+        nextLinkedBookingId = null;
+      } else {
+        const matched = db.prepare('SELECT id FROM bookings WHERE booking_id = ?').get(bookingRefInput);
+        nextLinkedBookingId = matched ? matched.id : null;
+      }
+    }
+
+    const tx = db.transaction(() => {
+      db.prepare(`
+        UPDATE payments SET
+          booking_id = ?,
+          booking_ref = ?,
+          customer_name = ?,
+          customer_phone = ?,
+          payment_source = ?,
+          amount = ?,
+          status = ?,
+          payment_method = ?,
+          paid_at = ?,
+          notes = ?,
+          updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `).run(
+        nextLinkedBookingId,
+        bookingRefInput,
+        data.customer_name !== undefined ? String(data.customer_name).trim() : (existing.customer_name || ''),
+        data.customer_phone !== undefined ? String(data.customer_phone).trim() : (existing.customer_phone || ''),
+        data.payment_source !== undefined ? String(data.payment_source).trim() : (existing.payment_source || 'Tour Package'),
+        nextAmount,
+        data.status !== undefined ? String(data.status).toUpperCase() : existing.status,
+        data.payment_method !== undefined ? String(data.payment_method).toLowerCase() : (existing.payment_method || 'upi'),
+        data.paid_at !== undefined ? String(data.paid_at).trim() : existing.paid_at,
+        data.notes !== undefined ? String(data.notes).trim() : (existing.notes || ''),
+        existing.id
+      );
+
+      if (existing.booking_id) syncLinkedBookingPayments(existing.booking_id);
+      if (nextLinkedBookingId && nextLinkedBookingId !== existing.booking_id) {
+        syncLinkedBookingPayments(nextLinkedBookingId);
+      }
+    });
+    tx();
+
+    res.json({ success: true, message: `Payment ${existing.payment_reference} updated.` });
+  } catch (err) {
+    console.error('Error updating payment:', err);
+    res.status(500).json({ success: false, error: 'Failed to update payment: ' + err.message });
+  }
+});
+
+/**
+ * DELETE /api/admin/payments/:id — Delete payment record
+ */
+adminRouter.delete('/payments/:id', requireAdminAuth, (req, res) => {
+  try {
+    const { id } = req.params;
+    const existing = db.prepare('SELECT * FROM payments WHERE id = ? OR payment_reference = ?').get(id, id);
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Payment record not found.' });
+    }
+
+    const tx = db.transaction(() => {
+      db.prepare('DELETE FROM payments WHERE id = ?').run(existing.id);
+      if (existing.booking_id) {
+        syncLinkedBookingPayments(existing.booking_id);
+      }
+      db.prepare(`
+        INSERT INTO audit_logs (action, details, admin_user)
+        VALUES ('DELETE_PAYMENT_RECORD', ?, 'Admin')
+      `).run(`Deleted payment ${existing.payment_reference} (₹${existing.amount})`);
+    });
+    tx();
+
+    res.json({ success: true, message: `Payment ${existing.payment_reference} deleted.` });
+  } catch (err) {
+    console.error('Error deleting payment:', err);
+    res.status(500).json({ success: false, error: 'Failed to delete payment: ' + err.message });
   }
 });
 
@@ -2231,7 +2739,7 @@ adminRouter.post('/homestays', requireAdminAuth, (req, res) => {
       data.description || '',
       data.host_name || 'Journey Architect Host',
       data.host_phone || '79803 31022',
-      parseInt(data.booking_advance_percent, 10) || 25,
+      (data.booking_advance_percent !== undefined && data.booking_advance_percent !== '' && !isNaN(parseInt(data.booking_advance_percent, 10))) ? parseInt(data.booking_advance_percent, 10) : 25,
       data.is_active !== undefined ? (data.is_active ? 1 : 0) : 1,
       data.featured ? 1 : 0,
       parseInt(data.display_order, 10) || 1
@@ -2313,7 +2821,7 @@ adminRouter.put('/homestays/:id', requireAdminAuth, (req, res) => {
       data.description !== undefined ? data.description : existing.description,
       data.host_name !== undefined ? data.host_name : existing.host_name,
       data.host_phone !== undefined ? data.host_phone : existing.host_phone,
-      data.booking_advance_percent !== undefined ? parseInt(data.booking_advance_percent, 10) : existing.booking_advance_percent,
+      (data.booking_advance_percent !== undefined && data.booking_advance_percent !== '' && !isNaN(parseInt(data.booking_advance_percent, 10))) ? parseInt(data.booking_advance_percent, 10) : existing.booking_advance_percent,
       data.is_active !== undefined ? (data.is_active ? 1 : 0) : existing.is_active,
       data.featured !== undefined ? (data.featured ? 1 : 0) : existing.featured,
       data.display_order !== undefined ? parseInt(data.display_order, 10) : existing.display_order,

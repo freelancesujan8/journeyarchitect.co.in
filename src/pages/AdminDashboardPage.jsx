@@ -241,6 +241,60 @@ export default function AdminDashboardPage({ onNavigate }) {
   const [carRentalFilter, setCarRentalFilter] = useState('ALL');
   const [carRentalSearch, setCarRentalSearch] = useState('');
   const [selectedCarRentalLead, setSelectedCarRentalLead] = useState(null);
+  const [carRentalSubTab, setCarRentalSubTab] = useState('fleet'); // 'fleet' | 'leads'
+  const [carFleet, setCarFleet] = useState([]);
+  const [isCarFleetModalOpen, setIsCarFleetModalOpen] = useState(false);
+  const [editingCarFleet, setEditingCarFleet] = useState(null);
+  const [carFleetForm, setCarFleetForm] = useState({
+    name: '',
+    category: 'Sedan (Dzire / Etios)',
+    seats: 4,
+    ac_type: 'Dual AC',
+    fuel_type: 'Diesel / Petrol',
+    price_per_day: 2500,
+    price_per_km: 14,
+    base_fare_label: 'Per Day / Outstation',
+    description: '',
+    image_url: '',
+    display_order: 1,
+    is_active: 1
+  });
+  const [isCarLeadModalOpen, setIsCarLeadModalOpen] = useState(false);
+  const [editingCarLead, setEditingCarLead] = useState(null);
+  const [carLeadForm, setCarLeadForm] = useState({
+    name: '',
+    phone: '',
+    whatsapp_number: '',
+    email: '',
+    travel_date: '',
+    return_date: '',
+    pickup_location: '',
+    dropoff_location: '',
+    car_type: 'Sedan (Dzire / Etios)',
+    passengers_count: 2,
+    trip_type: 'Outstation Round-Trip',
+    quoted_price: 0,
+    status: 'New',
+    service_requirements: '',
+    admin_notes: ''
+  });
+
+  // Payments Management State
+  const [paymentFilter, setPaymentFilter] = useState('ALL');
+  const [paymentSearch, setPaymentSearch] = useState('');
+  const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
+  const [editingPayment, setEditingPayment] = useState(null);
+  const [paymentForm, setPaymentForm] = useState({
+    booking_ref: '',
+    payment_source: 'Tour Package',
+    customer_name: '',
+    customer_phone: '',
+    amount: '',
+    payment_method: 'upi',
+    status: 'SUCCESS',
+    paid_at: '',
+    notes: ''
+  });
 
   // Catering Cuisines Management State
   const [cuisines, setCuisines] = useState([]);
@@ -361,6 +415,8 @@ export default function AdminDashboardPage({ onNavigate }) {
   const [homestayBookingSearch, setHomestayBookingSearch] = useState('');
   const [isHomestayModalOpen, setIsHomestayModalOpen] = useState(false);
   const [editingHomestay, setEditingHomestay] = useState(null);
+  const [uploadingHomestayGallery, setUploadingHomestayGallery] = useState(false);
+  const [homestayCustomRegion, setHomestayCustomRegion] = useState('');
 
   function getInitialHomestayForm() {
     return {
@@ -556,19 +612,20 @@ export default function AdminDashboardPage({ onNavigate }) {
     if (!token) return;
     setLoading(true);
     try {
-      const [statsRes, bookingsRes, packagesRes, galleryRes, servicesRes, contactRes, paymentsRes, logsRes, blogsRes, notifRes, cateringRes, carRentalRes, cuisinesRes, brandingRes, calendarRes, homestaysRes, homestayBookingsRes, homestaySettingsRes] = await Promise.all([
+      const [statsRes, bookingsRes, packagesRes, galleryRes, servicesRes, contactRes, paymentsRes, logsRes, blogsRes, notifRes, cateringRes, carRentalRes, carFleetRes, cuisinesRes, brandingRes, calendarRes, homestaysRes, homestayBookingsRes, homestaySettingsRes] = await Promise.all([
         ApiClient.getAdminStats(token),
         ApiClient.getAdminBookings(token, bookingFilter, bookingSearch),
         ApiClient.getAdminPackages(token),
         ApiClient.getAdminGallery(token),
         ApiClient.getAdminServices(token),
         ApiClient.getAdminContactSettings(token),
-        ApiClient.getAdminPayments(token),
+        ApiClient.getAdminPayments(token, paymentFilter, paymentSearch),
         ApiClient.getAdminAuditLogs(token),
         ApiClient.getAdminBlogs(token),
         ApiClient.getAdminNotificationSettings(token).catch(() => null),
         ApiClient.getAdminCateringLeads(token, cateringFilter, cateringSearch).catch(() => ({ leads: [] })),
         ApiClient.getAdminCarRentalLeads(token, carRentalFilter, carRentalSearch).catch(() => ({ leads: [] })),
+        ApiClient.getAdminCarFleet(token).catch(() => ({ vehicles: [] })),
         ApiClient.getAdminCateringCuisines(token, cuisineCategoryFilter === 'ALL' ? '' : cuisineCategoryFilter, cuisineSearch).catch(() => ({ cuisines: [] })),
         ApiClient.getAdminBrandingSettings(token).catch(() => null),
         ApiClient.getAdminCalendarSummary(token).catch(() => null),
@@ -592,6 +649,7 @@ export default function AdminDashboardPage({ onNavigate }) {
       if (notifRes?.settings) setNotificationSettings(notifRes.settings);
       if (cateringRes?.leads) setCateringLeads(cateringRes.leads);
       if (carRentalRes?.leads) setCarRentalLeads(carRentalRes.leads);
+      if (carFleetRes?.vehicles) setCarFleet(carFleetRes.vehicles);
       if (cuisinesRes?.cuisines) setCuisines(cuisinesRes.cuisines);
       if (brandingRes?.branding) setBrandingSettings(brandingRes.branding);
       if (calendarRes?.summary) setCalendarSummary(calendarRes.summary);
@@ -610,7 +668,7 @@ export default function AdminDashboardPage({ onNavigate }) {
 
   useEffect(() => {
     loadDashboardData();
-  }, [token, bookingFilter, cateringFilter, carRentalFilter, cuisineCategoryFilter]);
+  }, [token, bookingFilter, cateringFilter, carRentalFilter, paymentFilter, cuisineCategoryFilter]);
 
   const showFeedback = (msg) => {
     setFeedbackMsg(msg);
@@ -1688,14 +1746,194 @@ export default function AdminDashboardPage({ onNavigate }) {
   // Car Rental Leads Handlers
   const handleUpdateCarRentalStatus = async (leadId, newStatus) => {
     try {
-      await ApiClient.updateAdminCarRentalLeadStatus(token, leadId, newStatus);
-      setCarRentalLeads(prev => prev.map(l => l.lead_id === leadId ? { ...l, status: newStatus } : l));
+      const res = await ApiClient.updateAdminCarRentalLeadStatus(token, leadId, newStatus);
+      const canonical = res?.status || newStatus;
+      setCarRentalLeads(prev => prev.map(l => l.lead_id === leadId ? { ...l, status: canonical } : l));
       if (selectedCarRentalLead && selectedCarRentalLead.lead_id === leadId) {
-        setSelectedCarRentalLead(prev => ({ ...prev, status: newStatus }));
+        setSelectedCarRentalLead(prev => ({ ...prev, status: canonical }));
       }
-      showFeedback(`Car rental lead ${leadId} status set to ${newStatus}`);
+      showFeedback(`Car rental lead ${leadId} status set to ${canonical}`);
     } catch (err) {
       alert('Failed to update car rental lead status: ' + err.message);
+    }
+  };
+
+  const handleOpenCreateCarLead = () => {
+    setEditingCarLead(null);
+    setCarLeadForm({
+      name: '',
+      phone: '',
+      whatsapp_number: '',
+      email: '',
+      travel_date: new Date().toISOString().slice(0, 10),
+      return_date: '',
+      pickup_location: '',
+      dropoff_location: '',
+      car_type: carFleet[0]?.name || 'Sedan (Dzire / Etios)',
+      passengers_count: 2,
+      trip_type: 'Outstation Round-Trip',
+      quoted_price: 0,
+      status: 'New',
+      service_requirements: '',
+      admin_notes: ''
+    });
+    setIsCarLeadModalOpen(true);
+  };
+
+  const handleOpenEditCarLead = (lead) => {
+    setEditingCarLead(lead);
+    setCarLeadForm({
+      name: lead.name || '',
+      phone: lead.phone || '',
+      whatsapp_number: lead.whatsapp_number || lead.phone || '',
+      email: lead.email || '',
+      travel_date: lead.travel_date || '',
+      return_date: lead.return_date || '',
+      pickup_location: lead.pickup_location || '',
+      dropoff_location: lead.dropoff_location || lead.drop_location || '',
+      car_type: lead.car_type || 'Sedan (Dzire / Etios)',
+      passengers_count: lead.passengers_count ?? lead.passengers ?? 2,
+      trip_type: lead.trip_type || 'Outstation Round-Trip',
+      quoted_price: lead.quoted_price || 0,
+      status: lead.status || 'New',
+      service_requirements: lead.service_requirements || lead.special_requirements || '',
+      admin_notes: lead.admin_notes || ''
+    });
+    setIsCarLeadModalOpen(true);
+  };
+
+  const handleSaveCarLead = async (e) => {
+    e.preventDefault();
+    if (!carLeadForm.name.trim() || !carLeadForm.phone.trim()) {
+      alert('Customer name and phone number are required.');
+      return;
+    }
+    try {
+      if (editingCarLead) {
+        const res = await ApiClient.updateAdminCarRentalLead(token, editingCarLead.lead_id, carLeadForm);
+        if (selectedCarRentalLead?.lead_id === editingCarLead.lead_id && res?.lead) {
+          setSelectedCarRentalLead(res.lead);
+        }
+        showFeedback(`Car rental lead ${editingCarLead.lead_id} updated!`);
+      } else {
+        await ApiClient.createAdminCarRentalLead(token, carLeadForm);
+        showFeedback('New car rental booking/lead created!');
+      }
+      setIsCarLeadModalOpen(false);
+      setEditingCarLead(null);
+      await loadDashboardData();
+    } catch (err) {
+      alert('Failed to save car rental lead: ' + err.message);
+    }
+  };
+
+  const handleSaveCarFleet = async (e) => {
+    e.preventDefault();
+    if (!carFleetForm.name.trim() || !carFleetForm.image_url.trim()) {
+      alert('Please provide both vehicle name and vehicle photo.');
+      return;
+    }
+    try {
+      if (editingCarFleet) {
+        await ApiClient.updateAdminCarFleet(token, editingCarFleet.id, carFleetForm);
+        showFeedback(`Updated vehicle "${carFleetForm.name}"!`);
+      } else {
+        await ApiClient.createAdminCarFleet(token, carFleetForm);
+        showFeedback(`Added "${carFleetForm.name}" to fleet!`);
+      }
+      setIsCarFleetModalOpen(false);
+      setEditingCarFleet(null);
+      await loadDashboardData();
+    } catch (err) {
+      alert('Failed to save vehicle: ' + err.message);
+    }
+  };
+
+  const handleToggleCarFleet = async (car) => {
+    const next = car.is_active ? 0 : 1;
+    try {
+      await ApiClient.toggleAdminCarFleet(token, car.id, next);
+      showFeedback(`Vehicle "${car.name}" is now ${next ? 'Visible' : 'Hidden'}.`);
+      await loadDashboardData();
+    } catch (err) {
+      alert('Failed to toggle vehicle: ' + err.message);
+    }
+  };
+
+  const handleDeleteCarFleet = async (car) => {
+    if (!window.confirm(`Remove "${car.name}" from your Car Fleet?`)) return;
+    try {
+      await ApiClient.deleteAdminCarFleet(token, car.id);
+      showFeedback(`Removed "${car.name}".`);
+      await loadDashboardData();
+    } catch (err) {
+      alert('Failed to delete vehicle: ' + err.message);
+    }
+  };
+
+  // Payments CRUD Handlers
+  const handleOpenCreatePayment = () => {
+    setEditingPayment(null);
+    setPaymentForm({
+      booking_ref: '',
+      payment_source: 'Tour Package',
+      customer_name: '',
+      customer_phone: '',
+      amount: '',
+      payment_method: 'upi',
+      status: 'SUCCESS',
+      paid_at: new Date().toISOString().slice(0, 10),
+      notes: ''
+    });
+    setIsPaymentModalOpen(true);
+  };
+
+  const handleOpenEditPayment = (p) => {
+    setEditingPayment(p);
+    setPaymentForm({
+      booking_ref: p.booking_ref || (p.booking_id && p.booking_id !== '-' ? p.booking_id : ''),
+      payment_source: p.payment_source || 'Tour Package',
+      customer_name: p.customer_name || '',
+      customer_phone: p.customer_phone || '',
+      amount: p.amount || '',
+      payment_method: p.payment_method || 'upi',
+      status: p.status || 'SUCCESS',
+      paid_at: p.paid_at ? String(p.paid_at).slice(0, 10) : '',
+      notes: p.notes || ''
+    });
+    setIsPaymentModalOpen(true);
+  };
+
+  const handleSavePayment = async (e) => {
+    e.preventDefault();
+    if (!paymentForm.customer_name.trim() || !Number(paymentForm.amount) || Number(paymentForm.amount) <= 0) {
+      alert('Customer name and valid payment amount (> 0) are required.');
+      return;
+    }
+    try {
+      if (editingPayment) {
+        await ApiClient.updateAdminPayment(token, editingPayment.id, paymentForm);
+        showFeedback(`Payment ${editingPayment.payment_reference} updated!`);
+      } else {
+        await ApiClient.createAdminPayment(token, paymentForm);
+        showFeedback(`Payment of ₹${Number(paymentForm.amount).toLocaleString('en-IN')} recorded!`);
+      }
+      setIsPaymentModalOpen(false);
+      setEditingPayment(null);
+      await loadDashboardData();
+    } catch (err) {
+      alert('Error saving payment: ' + err.message);
+    }
+  };
+
+  const handleDeletePayment = async (p) => {
+    if (!window.confirm(`Delete payment record ${p.payment_reference} (₹${p.amount})?`)) return;
+    try {
+      await ApiClient.deleteAdminPayment(token, p.id);
+      showFeedback(`Deleted payment ${p.payment_reference}.`);
+      await loadDashboardData();
+    } catch (err) {
+      alert('Failed to delete payment: ' + err.message);
     }
   };
 
@@ -1893,8 +2131,9 @@ export default function AdminDashboardPage({ onNavigate }) {
 
   const handleUpdateHomestayBookingStatus = async (bookingId, newStatus) => {
     try {
-      await ApiClient.updateAdminHomestayBookingStatus(token, bookingId, newStatus);
-      showFeedback(`Booking ${bookingId} status changed to ${newStatus}`);
+      await ApiClient.updateAdminHomestayBookingStatus(token, bookingId, { booking_status: newStatus });
+      setHomestayBookings(prev => prev.map(b => b.id === bookingId ? { ...b, booking_status: newStatus } : b));
+      showFeedback(`Homestay booking status changed to ${newStatus}`);
       await loadDashboardData();
     } catch (err) {
       alert('Error updating booking status: ' + err.message);
@@ -2027,9 +2266,9 @@ export default function AdminDashboardPage({ onNavigate }) {
           galleryCount: galleryItems.length,
           cuisinesCount: cuisines.length,
           cateringCount: cateringLeads.length,
-          cateringNewCount: cateringLeads.filter(l => l.status === 'NEW').length,
+          cateringNewCount: cateringLeads.filter(l => (l.status || '').toUpperCase() === 'NEW').length,
           carRentalCount: carRentalLeads.length,
-          carRentalNewCount: carRentalLeads.filter(l => l.status === 'NEW').length,
+          carRentalNewCount: carRentalLeads.filter(l => (l.status || '').toUpperCase() === 'NEW').length,
           homestaysCount: homestays.length,
           homestaysNewCount: homestayBookings.filter(b => b.booking_status === 'PENDING').length,
           bookingsCount: bookings.length,
@@ -4320,256 +4559,571 @@ export default function AdminDashboardPage({ onNavigate }) {
           </div>
         )}
 
-        {/* TAB: CAR RENTAL LEADS */}
+        {/* TAB 5: CAR RENTAL ENQUIRIES & FLEET MANAGEMENT */}
         {activeTab === 'car-rental' && (
           <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '1.5rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '1.5rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '1.25rem' }}>
               <div>
                 <h2 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--color-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <Car size={22} color="var(--color-secondary)" />
-                  Car Rental Enquiries & Fleet Leads
+                  Car Rental Fleet &amp; Enquiries
                 </h2>
                 <span style={{ fontSize: '0.85rem', color: '#6B7280' }}>
-                  Manage car and cab rental inquiries for local, outstation, airport transfers, and events.
+                  Manage vehicle photos &amp; tariff rates shown on the website AND edit customer leads, dates &amp; routes.
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingCarFleet(null);
+                    setCarFleetForm({
+                      name: '',
+                      category: 'Sedan (Dzire / Etios)',
+                      seats: 4,
+                      ac_type: 'Dual AC',
+                      fuel_type: 'Diesel / Petrol',
+                      price_per_day: 2500,
+                      price_per_km: 14,
+                      base_fare_label: 'Per Day / Outstation',
+                      description: '',
+                      image_url: '',
+                      display_order: carFleet.length + 1,
+                      is_active: 1
+                    });
+                    setIsCarFleetModalOpen(true);
+                  }}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px', borderRadius: '8px', backgroundColor: '#059669', color: '#FFFFFF', border: 'none', fontSize: '0.82rem', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  <Plus size={15} /> Add Vehicle (Photo &amp; Price)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenCreateCarLead}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px', borderRadius: '8px', backgroundColor: 'var(--color-primary)', color: '#FFFFFF', border: 'none', fontSize: '0.82rem', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  <Plus size={15} /> Add Customer Booking / Lead
+                </button>
+              </div>
+            </div>
+
+            {/* Sub-tab Switcher */}
+            <div style={{ display: 'flex', gap: '8px', marginBottom: '1.25rem', borderBottom: '1px solid #E5E7EB', paddingBottom: '10px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => setCarRentalSubTab('fleet')}
+                style={{
+                  padding: '8px 16px',
+                  borderRadius: '8px',
+                  fontSize: '0.85rem',
+                  fontWeight: 700,
+                  border: carRentalSubTab === 'fleet' ? 'none' : '1px solid #D1D5DB',
+                  backgroundColor: carRentalSubTab === 'fleet' ? 'var(--color-secondary)' : '#F9FAFB',
+                  color: carRentalSubTab === 'fleet' ? '#FFFFFF' : '#374151',
+                  cursor: 'pointer'
+                }}
+              >
+                🚗 Our Car Fleet &amp; Tariff ({carFleet.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setCarRentalSubTab('leads')}
+                style={{
+                  padding: '8px 16px',
+                  borderRadius: '8px',
+                  fontSize: '0.85rem',
+                  fontWeight: 700,
+                  border: carRentalSubTab === 'leads' ? 'none' : '1px solid #D1D5DB',
+                  backgroundColor: carRentalSubTab === 'leads' ? 'var(--color-primary)' : '#F9FAFB',
+                  color: carRentalSubTab === 'leads' ? '#FFFFFF' : '#374151',
+                  cursor: 'pointer'
+                }}
+              >
+                📋 Customer Enquiries &amp; Bookings ({carRentalLeads.length})
+              </button>
+            </div>
+
+            {/* SUB-TAB A: CAR FLEET (PHOTO & PRICING) */}
+            {carRentalSubTab === 'fleet' && (
+              <div>
+                {carFleet.length === 0 ? (
+                  <div style={{ padding: '2.5rem', textAlign: 'center', color: '#6B7280', border: '1px dashed #D1D5DB', borderRadius: '10px' }}>
+                    No fleet vehicles added yet. Click <strong>"+ Add Vehicle (Photo &amp; Price)"</strong> to add your cars with photos and rates.
+                  </div>
+                ) : (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1.25rem' }}>
+                    {carFleet.map((car) => (
+                      <div key={car.id} style={{ border: '1px solid #E5E7EB', borderRadius: '12px', overflow: 'hidden', backgroundColor: '#FFFFFF', display: 'flex', flexDirection: 'column', boxShadow: '0 2px 6px rgba(0,0,0,0.04)' }}>
+                        <div style={{ position: 'relative', aspectRatio: '16 / 10', backgroundColor: '#F3F4F6' }}>
+                          <img src={car.image_url} alt={car.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                          <span style={{ position: 'absolute', top: '8px', left: '8px', padding: '3px 9px', borderRadius: '999px', fontSize: '0.72rem', fontWeight: 700, backgroundColor: car.is_active ? '#059669' : '#6B7280', color: '#FFFFFF' }}>
+                            {car.is_active ? '● Visible on Site' : '○ Hidden'}
+                          </span>
+                          <span style={{ position: 'absolute', bottom: '8px', right: '8px', padding: '4px 10px', borderRadius: '6px', fontSize: '0.82rem', fontWeight: 800, backgroundColor: 'rgba(14,34,53,0.9)', color: '#F4A340' }}>
+                            ₹{Number(car.price_per_day || 0).toLocaleString('en-IN')}/day
+                          </span>
+                        </div>
+                        <div style={{ padding: '1rem', display: 'flex', flexDirection: 'column', gap: '8px', flex: 1 }}>
+                          <div>
+                            <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--color-secondary)', textTransform: 'uppercase' }}>{car.category}</div>
+                            <h3 style={{ margin: '2px 0 0 0', fontSize: '1rem', fontWeight: 800, color: 'var(--color-primary)' }}>{car.name}</h3>
+                          </div>
+                          <div style={{ fontSize: '0.78rem', color: '#4B5563', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                            <span>👥 {car.seats} Seater</span>
+                            <span>❄️ {car.ac_type}</span>
+                            <span>⛽ {car.fuel_type}</span>
+                            {car.price_per_km > 0 && <span>🛣️ ₹{car.price_per_km}/km</span>}
+                          </div>
+                          {car.description && (
+                            <p style={{ margin: 0, fontSize: '0.78rem', color: '#6B7280', lineHeight: 1.45, flex: 1 }}>{car.description}</p>
+                          )}
+                          <div style={{ display: 'flex', gap: '6px', paddingTop: '8px', borderTop: '1px solid #F3F4F6' }}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingCarFleet(car);
+                                setCarFleetForm({
+                                  name: car.name || '',
+                                  category: car.category || 'Sedan (Dzire / Etios)',
+                                  seats: car.seats || 4,
+                                  ac_type: car.ac_type || 'Dual AC',
+                                  fuel_type: car.fuel_type || 'Diesel / Petrol',
+                                  price_per_day: car.price_per_day || 2500,
+                                  price_per_km: car.price_per_km || 14,
+                                  base_fare_label: car.base_fare_label || '',
+                                  description: car.description || '',
+                                  image_url: car.image_url || '',
+                                  display_order: car.display_order || 1,
+                                  is_active: car.is_active ? 1 : 0
+                                });
+                                setIsCarFleetModalOpen(true);
+                              }}
+                              style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '5px', padding: '7px 10px', borderRadius: '6px', backgroundColor: 'var(--color-primary)', color: '#FFFFFF', border: 'none', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              <Edit3 size={13} /> Edit Photo &amp; Price
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleCarFleet(car)}
+                              style={{ padding: '7px 10px', borderRadius: '6px', backgroundColor: '#F3F4F6', color: '#374151', border: '1px solid #D1D5DB', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              {car.is_active ? 'Hide' : 'Show'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCarFleet(car)}
+                              title="Delete Vehicle"
+                              style={{ padding: '7px', borderRadius: '6px', backgroundColor: '#FEE2E2', color: '#DC2626', border: 'none', cursor: 'pointer' }}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* SUB-TAB B: CUSTOMER ENQUIRIES & BOOKINGS */}
+            {carRentalSubTab === 'leads' && (
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '1rem' }}>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    {[
+                      { id: 'ALL', label: 'All Enquiries' },
+                      { id: 'New', label: 'New' },
+                      { id: 'Contacted', label: 'Contacted' },
+                      { id: 'Confirmed', label: 'Confirmed' },
+                      { id: 'Completed', label: 'Completed' },
+                      { id: 'Cancelled', label: 'Cancelled' }
+                    ].map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setCarRentalFilter(item.id)}
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: '6px',
+                          fontSize: '0.78rem',
+                          fontWeight: 600,
+                          border: '1px solid #D1D5DB',
+                          backgroundColor: carRentalFilter.toLowerCase() === item.id.toLowerCase() ? 'var(--color-primary)' : '#FFFFFF',
+                          color: carRentalFilter.toLowerCase() === item.id.toLowerCase() ? '#FFFFFF' : '#374151',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div style={{ position: 'relative', width: '320px', maxWidth: '100%' }}>
+                    <Search size={16} color="#9CA3AF" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
+                    <input
+                      type="text"
+                      placeholder="Search rental leads by name, phone, route, car..."
+                      value={carRentalSearch}
+                      onChange={(e) => setCarRentalSearch(e.target.value)}
+                      style={{
+                        width: '100%',
+                        padding: '8px 12px 8px 36px',
+                        borderRadius: '8px',
+                        border: '1px solid #D1D5DB',
+                        fontSize: '0.85rem'
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {/* Table */}
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.875rem' }}>
+                    <thead>
+                      <tr style={{ backgroundColor: '#F9FAFB', borderBottom: '2px solid #E5E7EB', color: '#374151' }}>
+                        <th style={{ padding: '12px' }}>Lead ID</th>
+                        <th style={{ padding: '12px' }}>Customer &amp; Contact</th>
+                        <th style={{ padding: '12px' }}>Travel Date &amp; Trip</th>
+                        <th style={{ padding: '12px' }}>Route (Pickup ➔ Drop)</th>
+                        <th style={{ padding: '12px' }}>Vehicle &amp; Tariff</th>
+                        <th style={{ padding: '12px' }}>Status</th>
+                        <th style={{ padding: '12px', textAlign: 'right' }}>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {carRentalLeads
+                        .filter(lead => {
+                          if (!carRentalSearch) return true;
+                          const q = carRentalSearch.toLowerCase();
+                          return (
+                            lead.lead_id?.toLowerCase().includes(q) ||
+                            lead.name?.toLowerCase().includes(q) ||
+                            lead.phone?.includes(q) ||
+                            lead.whatsapp_number?.includes(q) ||
+                            lead.pickup_location?.toLowerCase().includes(q) ||
+                            (lead.dropoff_location || lead.drop_location)?.toLowerCase().includes(q) ||
+                            lead.car_type?.toLowerCase().includes(q)
+                          );
+                        })
+                        .map((lead) => {
+                          const whatsappNum = lead.whatsapp_number || lead.phone;
+                          const normalizedStatus = lead.status || 'New';
+                          const statusLower = normalizedStatus.toLowerCase();
+                          const dropLoc = lead.dropoff_location || lead.drop_location || 'Local / Sightseeing';
+                          const paxCount = lead.passengers || lead.passengers_count || 1;
+                          return (
+                            <tr key={lead.id} style={{ borderBottom: '1px solid #E5E7EB' }}>
+                              <td style={{ padding: '12px' }}>
+                                <strong style={{ color: 'var(--color-secondary)' }}>{lead.lead_id}</strong>
+                                <div style={{ fontSize: '0.72rem', color: '#9CA3AF' }}>{lead.created_at?.slice(0, 10)}</div>
+                              </td>
+                              <td style={{ padding: '12px' }}>
+                                <strong style={{ display: 'block', color: 'var(--color-primary)' }}>{lead.name}</strong>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', marginTop: '2px' }}>
+                                  <span style={{ fontSize: '0.75rem', color: '#6B7280' }}>📞 {lead.phone}</span>
+                                  {whatsappNum && (
+                                    <a
+                                      href={`https://wa.me/${formatWhatsAppNumber(whatsappNum)}?text=${encodeURIComponent(`Hi ${lead.name}, thank you for contacting Journey Architect Car Rental regarding your trip from ${lead.pickup_location || 'your location'} (${lead.lead_id}). How can we assist you?`)}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.75rem', color: '#16A34A', fontWeight: 600, textDecoration: 'none' }}
+                                      title="Chat on WhatsApp"
+                                    >
+                                      <MessageCircle size={12} /> {whatsappNum}
+                                    </a>
+                                  )}
+                                </div>
+                              </td>
+                              <td style={{ padding: '12px', color: '#374151' }}>
+                                <div style={{ fontWeight: 600 }}>{lead.trip_type || 'Car Rental'}</div>
+                                <div style={{ fontSize: '0.78rem', color: '#6B7280' }}>📅 {lead.travel_date}</div>
+                                {lead.return_date && <div style={{ fontSize: '0.72rem', color: '#9CA3AF' }}>Return: {lead.return_date}</div>}
+                              </td>
+                              <td style={{ padding: '12px', color: '#4B5563', maxWidth: '210px' }}>
+                                <div style={{ fontWeight: 600, color: 'var(--color-primary)' }}>{lead.pickup_location || 'N/A'}</div>
+                                <div style={{ fontSize: '0.78rem', color: '#6B7280' }}>➔ {dropLoc}</div>
+                              </td>
+                              <td style={{ padding: '12px', fontSize: '0.8rem', color: '#374151' }}>
+                                <div style={{ fontWeight: 700 }}>🚗 {lead.car_type || 'Standard Cab'}</div>
+                                <div style={{ fontSize: '0.75rem', color: '#6B7280' }}>👥 {paxCount} passenger(s)</div>
+                                {Number(lead.quoted_price) > 0 && (
+                                  <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#059669' }}>
+                                    Quote: ₹{Number(lead.quoted_price).toLocaleString('en-IN')}
+                                  </div>
+                                )}
+                              </td>
+                              <td style={{ padding: '12px' }}>
+                                <select
+                                  value={normalizedStatus}
+                                  onChange={(e) => handleUpdateCarRentalStatus(lead.lead_id, e.target.value)}
+                                  style={{
+                                    padding: '4px 8px',
+                                    borderRadius: '6px',
+                                    fontSize: '0.75rem',
+                                    fontWeight: 700,
+                                    border: '1px solid #D1D5DB',
+                                    backgroundColor:
+                                      statusLower === 'confirmed' ? '#D1FAE5' :
+                                      statusLower === 'completed' ? '#DBEAFE' :
+                                      statusLower === 'contacted' ? '#FEF3C7' :
+                                      statusLower === 'cancelled' ? '#FEE2E2' : '#F3F4F6',
+                                    color:
+                                      statusLower === 'confirmed' ? '#065F46' :
+                                      statusLower === 'completed' ? '#1E40AF' :
+                                      statusLower === 'contacted' ? '#92400E' :
+                                      statusLower === 'cancelled' ? '#991B1B' : '#374151',
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  <option value="New">New</option>
+                                  <option value="Contacted">Contacted</option>
+                                  <option value="Confirmed">Confirmed</option>
+                                  <option value="Completed">Completed</option>
+                                  <option value="Cancelled">Cancelled</option>
+                                </select>
+                              </td>
+                              <td style={{ padding: '12px', textAlign: 'right' }}>
+                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end' }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenEditCarLead(lead)}
+                                    title="Edit Customer, Date, Route & Price"
+                                    style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '6px 10px', borderRadius: '6px', backgroundColor: '#EFF6FF', color: '#1D4ED8', border: '1px solid #BFDBFE', fontWeight: 700, fontSize: '0.75rem', cursor: 'pointer' }}
+                                  >
+                                    <Edit3 size={13} /> Edit
+                                  </button>
+                                  <a
+                                    href={`https://wa.me/${formatWhatsAppNumber(whatsappNum)}?text=${encodeURIComponent(`Hi ${lead.name}, greetings from Journey Architect Car Rental regarding your enquiry (${lead.lead_id}) for ${lead.car_type || 'a vehicle'} on ${lead.travel_date}. We have sanitized vehicles and experienced drivers ready.`)}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                      padding: '6px 10px',
+                                      borderRadius: '6px',
+                                      backgroundColor: '#25D366',
+                                      color: '#FFFFFF',
+                                      textDecoration: 'none',
+                                      fontWeight: 700,
+                                      fontSize: '0.75rem'
+                                    }}
+                                    title="Chat on WhatsApp"
+                                  >
+                                    <MessageCircle size={13} /> Chat
+                                  </a>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedCarRentalLead(lead)}
+                                    style={{ padding: '6px 10px', borderRadius: '6px', backgroundColor: 'var(--color-primary)', color: '#FFFFFF', border: 'none', fontWeight: 600, fontSize: '0.75rem', cursor: 'pointer' }}
+                                  >
+                                    View
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteCarRentalLead(lead.lead_id)}
+                                    title="Delete Lead"
+                                    style={{ padding: '6px', borderRadius: '6px', backgroundColor: '#FEE2E2', color: '#DC2626', border: 'none', cursor: 'pointer' }}
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      {carRentalLeads.length === 0 && (
+                        <tr>
+                          <td colSpan={7} style={{ padding: '2.5rem', textAlign: 'center', color: '#6B7280' }}>
+                            No car rental enquiries found. Click <strong>"+ Add Customer Booking / Lead"</strong> or wait for website enquiries.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 6: PAYMENTS & FINANCIAL RECORDS */}
+        {activeTab === 'payments' && (
+          <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '1.5rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '1.25rem' }}>
+              <div>
+                <h2 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--color-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <CreditCard size={22} color="var(--color-secondary)" />
+                  Payment Transaction Records
+                </h2>
+                <span style={{ fontSize: '0.85rem', color: '#6B7280' }}>
+                  Record, edit, filter, and track tour, homestay, car rental, and direct customer payments.
                 </span>
               </div>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                {[
-                  { id: 'ALL', label: 'All Enquiries' },
-                  { id: 'NEW', label: 'New' },
-                  { id: 'CONTACTED', label: 'Contacted' },
-                  { id: 'CONFIRMED', label: 'Confirmed' },
-                  { id: 'COMPLETED', label: 'Completed' },
-                  { id: 'CANCELLED', label: 'Cancelled' }
-                ].map((item) => (
+                <button
+                  type="button"
+                  onClick={loadDashboardData}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px', borderRadius: '8px', backgroundColor: '#F3F4F6', color: '#374151', border: '1px solid #D1D5DB', fontSize: '0.82rem', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  <RotateCcw size={14} /> Refresh
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenCreatePayment}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 16px', borderRadius: '8px', backgroundColor: '#059669', color: '#FFFFFF', border: 'none', fontSize: '0.85rem', fontWeight: 700, cursor: 'pointer', boxShadow: '0 2px 6px rgba(5,150,105,0.25)' }}
+                >
+                  <Plus size={16} /> Record New Payment
+                </button>
+              </div>
+            </div>
+
+            {/* Payment KPI Cards */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', marginBottom: '1.25rem' }}>
+              <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: '#ECFDF5', border: '1px solid #A7F3D0' }}>
+                <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#065F46' }}>TOTAL COLLECTED (SUCCESS)</div>
+                <div style={{ fontSize: '1.35rem', fontWeight: 900, color: '#047857', marginTop: '4px' }}>
+                  ₹{payments.filter(p => (p.status || '').toUpperCase() === 'SUCCESS').reduce((sum, p) => sum + Number(p.amount || 0), 0).toLocaleString('en-IN')}
+                </div>
+              </div>
+              <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: '#FFFBEB', border: '1px solid #FDE68A' }}>
+                <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#92400E' }}>PENDING PAYMENTS</div>
+                <div style={{ fontSize: '1.35rem', fontWeight: 900, color: '#B45309', marginTop: '4px' }}>
+                  ₹{payments.filter(p => (p.status || '').toUpperCase() === 'PENDING').reduce((sum, p) => sum + Number(p.amount || 0), 0).toLocaleString('en-IN')}
+                </div>
+              </div>
+              <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: '#EFF6FF', border: '1px solid #BFDBFE' }}>
+                <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#1E40AF' }}>TOTAL TRANSACTIONS</div>
+                <div style={{ fontSize: '1.35rem', fontWeight: 900, color: '#1D4ED8', marginTop: '4px' }}>
+                  {payments.length}
+                </div>
+              </div>
+            </div>
+
+            {/* Filter Pills & Search */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', marginBottom: '1rem' }}>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                {['ALL', 'SUCCESS', 'PENDING', 'FAILED', 'REFUNDED'].map((st) => (
                   <button
-                    key={item.id}
+                    key={st}
                     type="button"
-                    onClick={() => setCarRentalFilter(item.id)}
+                    onClick={() => setPaymentFilter(st)}
                     style={{
                       padding: '6px 12px',
                       borderRadius: '6px',
                       fontSize: '0.78rem',
-                      fontWeight: 600,
+                      fontWeight: 700,
                       border: '1px solid #D1D5DB',
-                      backgroundColor: carRentalFilter === item.id ? 'var(--color-primary)' : '#FFFFFF',
-                      color: carRentalFilter === item.id ? '#FFFFFF' : '#374151',
+                      backgroundColor: paymentFilter === st ? 'var(--color-primary)' : '#FFFFFF',
+                      color: paymentFilter === st ? '#FFFFFF' : '#374151',
                       cursor: 'pointer'
                     }}
                   >
-                    {item.label}
+                    {st === 'ALL' ? 'All Records' : st}
                   </button>
                 ))}
               </div>
-            </div>
-
-            {/* Search Input */}
-            <div style={{ marginBottom: '1.25rem', maxWidth: '360px' }}>
-              <div style={{ position: 'relative' }}>
-                <Search size={16} color="#9CA3AF" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
+              <div style={{ position: 'relative', width: '300px', maxWidth: '100%' }}>
+                <Search size={15} color="#9CA3AF" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }} />
                 <input
                   type="text"
-                  placeholder="Search rental leads by name, phone, route, car..."
-                  value={carRentalSearch}
-                  onChange={(e) => setCarRentalSearch(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '8px 12px 8px 36px',
-                    borderRadius: '8px',
-                    border: '1px solid #D1D5DB',
-                    fontSize: '0.85rem'
-                  }}
+                  placeholder="Search reference, booking ID, customer..."
+                  value={paymentSearch}
+                  onChange={(e) => setPaymentSearch(e.target.value)}
+                  style={{ width: '100%', padding: '7px 10px 7px 32px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.82rem' }}
                 />
               </div>
             </div>
 
-            {/* Table */}
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.875rem' }}>
-                <thead>
-                  <tr style={{ backgroundColor: '#F9FAFB', borderBottom: '2px solid #E5E7EB', color: '#374151' }}>
-                    <th style={{ padding: '12px' }}>Lead ID</th>
-                    <th style={{ padding: '12px' }}>Customer & Contact</th>
-                    <th style={{ padding: '12px' }}>Travel Date & Trip</th>
-                    <th style={{ padding: '12px' }}>Route (Pickup ➔ Drop)</th>
-                    <th style={{ padding: '12px' }}>Vehicle & Passengers</th>
-                    <th style={{ padding: '12px' }}>Status</th>
-                    <th style={{ padding: '12px', textAlign: 'right' }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {carRentalLeads
-                    .filter(lead => {
-                      if (!carRentalSearch) return true;
-                      const q = carRentalSearch.toLowerCase();
-                      return (
-                        lead.lead_id?.toLowerCase().includes(q) ||
-                        lead.name?.toLowerCase().includes(q) ||
-                        lead.phone?.includes(q) ||
-                        lead.whatsapp_number?.includes(q) ||
-                        lead.pickup_location?.toLowerCase().includes(q) ||
-                        lead.dropoff_location?.toLowerCase().includes(q) ||
-                        lead.car_type?.toLowerCase().includes(q)
-                      );
-                    })
-                    .map((lead) => {
-                      const whatsappNum = lead.whatsapp_number || lead.phone;
-                      return (
-                        <tr key={lead.id} style={{ borderBottom: '1px solid #E5E7EB' }}>
-                          <td style={{ padding: '12px' }}>
-                            <strong style={{ color: 'var(--color-secondary)' }}>{lead.lead_id}</strong>
-                            <div style={{ fontSize: '0.72rem', color: '#9CA3AF' }}>{lead.created_at?.slice(0, 10)}</div>
-                          </td>
-                          <td style={{ padding: '12px' }}>
-                            <strong style={{ display: 'block', color: 'var(--color-primary)' }}>{lead.name}</strong>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', marginTop: '2px' }}>
-                              <span style={{ fontSize: '0.75rem', color: '#6B7280' }}>📞 {lead.phone}</span>
-                              {whatsappNum && (
-                                <a
-                                  href={`https://wa.me/${formatWhatsAppNumber(whatsappNum)}?text=${encodeURIComponent(`Hi ${lead.name}, thank you for contacting Journey Architect Car Rental regarding your trip from ${lead.pickup_location || 'your location'} (${lead.lead_id}). How can we assist you?`)}`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.75rem', color: '#16A34A', fontWeight: 600, textDecoration: 'none' }}
-                                  title="Chat on WhatsApp"
-                                >
-                                  <MessageCircle size={12} /> {whatsappNum}
-                                </a>
-                              )}
-                            </div>
-                          </td>
-                          <td style={{ padding: '12px', color: '#374151' }}>
-                            <div style={{ fontWeight: 600 }}>{lead.trip_type || 'Car Rental'}</div>
-                            <div style={{ fontSize: '0.78rem', color: '#6B7280' }}>📅 {lead.travel_date}</div>
-                            {lead.return_date && <div style={{ fontSize: '0.72rem', color: '#9CA3AF' }}>Return: {lead.return_date}</div>}
-                          </td>
-                          <td style={{ padding: '12px', color: '#4B5563', maxWidth: '200px' }}>
-                            <div style={{ fontWeight: 600, color: 'var(--color-primary)' }}>{lead.pickup_location || 'N/A'}</div>
-                            <div style={{ fontSize: '0.78rem', color: '#6B7280' }}>➔ {lead.dropoff_location || 'Local / Sightseeing'}</div>
-                          </td>
-                          <td style={{ padding: '12px', fontSize: '0.8rem', color: '#374151' }}>
-                            <div style={{ fontWeight: 700 }}>🚗 {lead.car_type || 'Standard Cab'}</div>
-                            <span style={{ fontSize: '0.75rem', color: '#6B7280' }}>👥 {lead.passengers || 1} passenger(s)</span>
-                          </td>
-                          <td style={{ padding: '12px' }}>
-                            <select
-                              value={lead.status}
-                              onChange={(e) => handleUpdateCarRentalStatus(lead.lead_id, e.target.value)}
-                              style={{
-                                padding: '4px 8px',
-                                borderRadius: '6px',
-                                fontSize: '0.75rem',
-                                fontWeight: 700,
-                                border: '1px solid #D1D5DB',
-                                backgroundColor:
-                                  lead.status === 'CONFIRMED' ? '#D1FAE5' :
-                                  lead.status === 'COMPLETED' ? '#DBEAFE' :
-                                  lead.status === 'CONTACTED' ? '#FEF3C7' :
-                                  lead.status === 'CANCELLED' ? '#FEE2E2' : '#F3F4F6',
-                                color:
-                                  lead.status === 'CONFIRMED' ? '#065F46' :
-                                  lead.status === 'COMPLETED' ? '#1E40AF' :
-                                  lead.status === 'CONTACTED' ? '#92400E' :
-                                  lead.status === 'CANCELLED' ? '#991B1B' : '#374151',
-                                cursor: 'pointer'
-                              }}
-                            >
-                              <option value="NEW">New</option>
-                              <option value="CONTACTED">Contacted</option>
-                              <option value="CONFIRMED">Confirmed</option>
-                              <option value="COMPLETED">Completed</option>
-                              <option value="CANCELLED">Cancelled</option>
-                            </select>
-                          </td>
-                          <td style={{ padding: '12px', textAlign: 'right' }}>
-                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end' }}>
-                              <a
-                                href={`https://wa.me/${formatWhatsAppNumber(whatsappNum)}?text=${encodeURIComponent(`Hi ${lead.name}, greetings from Journey Architect Car Rental regarding your enquiry (${lead.lead_id}) for ${lead.car_type || 'a vehicle'} on ${lead.travel_date}. We have sanitized vehicles and experienced drivers ready.`)}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '4px',
-                                  padding: '6px 10px',
-                                  borderRadius: '6px',
-                                  backgroundColor: '#25D366',
-                                  color: '#FFFFFF',
-                                  textDecoration: 'none',
-                                  fontWeight: 700,
-                                  fontSize: '0.75rem'
-                                }}
-                                title="Chat on WhatsApp"
-                              >
-                                <MessageCircle size={13} /> Chat
-                              </a>
-                              <button
-                                type="button"
-                                onClick={() => setSelectedCarRentalLead(lead)}
-                                style={{ padding: '6px 12px', borderRadius: '6px', backgroundColor: 'var(--color-primary)', color: '#FFFFFF', border: 'none', fontWeight: 600, fontSize: '0.8rem', cursor: 'pointer' }}
-                              >
-                                View
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteCarRentalLead(lead.lead_id)}
-                                title="Delete Lead"
-                                style={{ padding: '6px', borderRadius: '6px', backgroundColor: '#FEE2E2', color: '#DC2626', border: 'none', cursor: 'pointer' }}
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  {carRentalLeads.length === 0 && (
-                    <tr>
-                      <td colSpan={7} style={{ padding: '2.5rem', textAlign: 'center', color: '#6B7280' }}>
-                        No car rental enquiries found. New enquiries submitted on the website will appear here in real-time.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 6: PAYMENTS */}
-        {activeTab === 'payments' && (
-          <div style={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E5E7EB', padding: '1.5rem' }}>
-            <h2 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--color-primary)', margin: '0 0 1rem 0' }}>
-              Payment Transaction Records
-            </h2>
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.875rem' }}>
                 <thead>
                   <tr style={{ backgroundColor: '#F9FAFB', borderBottom: '2px solid #E5E7EB' }}>
                     <th style={{ padding: '12px' }}>Reference</th>
-                    <th style={{ padding: '12px' }}>Booking ID</th>
+                    <th style={{ padding: '12px' }}>Source &amp; Booking ID</th>
                     <th style={{ padding: '12px' }}>Customer</th>
                     <th style={{ padding: '12px' }}>Amount</th>
                     <th style={{ padding: '12px' }}>Method</th>
                     <th style={{ padding: '12px' }}>Status</th>
-                    <th style={{ padding: '12px' }}>Date</th>
+                    <th style={{ padding: '12px' }}>Date &amp; Notes</th>
+                    <th style={{ padding: '12px', textAlign: 'right' }}>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {payments.map((p) => (
-                    <tr key={p.id} style={{ borderBottom: '1px solid #E5E7EB' }}>
-                      <td style={{ padding: '12px', fontFamily: 'monospace', fontSize: '0.8rem' }}>{p.payment_reference}</td>
-                      <td style={{ padding: '12px', fontWeight: 600 }}>{p.booking_id}</td>
-                      <td style={{ padding: '12px' }}>{p.customer_name} ({p.customer_phone})</td>
-                      <td style={{ padding: '12px', fontWeight: 700, color: '#059669' }}>₹{Number(p.amount).toLocaleString('en-IN')}</td>
-                      <td style={{ padding: '12px', textTransform: 'uppercase', fontSize: '0.75rem' }}>{p.payment_method}</td>
-                      <td style={{ padding: '12px' }}>
-                        <span style={{ padding: '2px 8px', borderRadius: '4px', fontSize: '0.72rem', fontWeight: 700, backgroundColor: p.status === 'SUCCESS' ? '#D1FAE5' : '#FEE2E2', color: p.status === 'SUCCESS' ? '#065F46' : '#991B1B' }}>
-                          {p.status}
-                        </span>
+                  {payments
+                    .filter((p) => {
+                      if (!paymentSearch.trim()) return true;
+                      const q = paymentSearch.trim().toLowerCase();
+                      return (
+                        p.payment_reference?.toLowerCase().includes(q) ||
+                        p.booking_id?.toLowerCase().includes(q) ||
+                        p.customer_name?.toLowerCase().includes(q) ||
+                        p.customer_phone?.includes(q) ||
+                        p.notes?.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((p) => (
+                      <tr key={p.id} style={{ borderBottom: '1px solid #E5E7EB' }}>
+                        <td style={{ padding: '12px', fontFamily: 'monospace', fontSize: '0.8rem', fontWeight: 700 }}>{p.payment_reference}</td>
+                        <td style={{ padding: '12px' }}>
+                          <span style={{ display: 'inline-block', padding: '2px 7px', borderRadius: '999px', fontSize: '0.68rem', fontWeight: 700, backgroundColor: '#F3F4F6', color: '#374151', marginBottom: '2px' }}>
+                            {p.payment_source || 'Tour Package'}
+                          </span>
+                          <div style={{ fontWeight: 600, fontSize: '0.82rem' }}>{p.booking_id || '-'}</div>
+                        </td>
+                        <td style={{ padding: '12px' }}>
+                          <div style={{ fontWeight: 700, color: 'var(--color-primary)' }}>{p.customer_name || 'Direct Customer'}</div>
+                          {p.customer_phone && <div style={{ fontSize: '0.75rem', color: '#6B7280' }}>📞 {p.customer_phone}</div>}
+                        </td>
+                        <td style={{ padding: '12px', fontWeight: 800, color: '#059669' }}>₹{Number(p.amount || 0).toLocaleString('en-IN')}</td>
+                        <td style={{ padding: '12px', textTransform: 'uppercase', fontSize: '0.75rem', fontWeight: 600 }}>{p.payment_method || 'UPI'}</td>
+                        <td style={{ padding: '12px' }}>
+                          <span style={{
+                            padding: '3px 9px',
+                            borderRadius: '4px',
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            backgroundColor: p.status === 'SUCCESS' ? '#D1FAE5' : p.status === 'PENDING' ? '#FEF3C7' : p.status === 'REFUNDED' ? '#E0E7FF' : '#FEE2E2',
+                            color: p.status === 'SUCCESS' ? '#065F46' : p.status === 'PENDING' ? '#92400E' : p.status === 'REFUNDED' ? '#3730A3' : '#991B1B'
+                          }}>
+                            {p.status}
+                          </span>
+                        </td>
+                        <td style={{ padding: '12px', fontSize: '0.78rem', color: '#6B7280', maxWidth: '180px' }}>
+                          <div>{p.paid_at ? String(p.paid_at).slice(0, 10) : String(p.created_at || '').slice(0, 10)}</div>
+                          {p.notes && <div style={{ fontSize: '0.72rem', color: '#9CA3AF', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.notes}</div>}
+                        </td>
+                        <td style={{ padding: '12px', textAlign: 'right' }}>
+                          <div style={{ display: 'inline-flex', gap: '6px' }}>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditPayment(p)}
+                              title="Edit Payment Record"
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '5px 10px', borderRadius: '6px', backgroundColor: '#EFF6FF', color: '#1D4ED8', border: '1px solid #BFDBFE', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              <Edit3 size={13} /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeletePayment(p)}
+                              title="Delete Payment Record"
+                              style={{ padding: '6px', borderRadius: '6px', backgroundColor: '#FEE2E2', color: '#DC2626', border: 'none', cursor: 'pointer' }}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  {payments.length === 0 && (
+                    <tr>
+                      <td colSpan={8} style={{ padding: '2.5rem', textAlign: 'center', color: '#6B7280' }}>
+                        No payment records found yet. Click <strong>"+ Record New Payment"</strong> above to add any tour, homestay, car rental, or direct transaction.
                       </td>
-                      <td style={{ padding: '12px', fontSize: '0.8rem', color: '#6B7280' }}>{p.paid_at || p.created_at}</td>
                     </tr>
-                  ))}
+                  )}
                 </tbody>
               </table>
             </div>
@@ -4958,11 +5512,12 @@ export default function AdminDashboardPage({ onNavigate }) {
                                         description: h.description || '',
                                         host_name: h.host_name || '',
                                         host_phone: h.host_phone || '',
-                                        booking_advance_percent: h.booking_advance_percent || 25,
+                                        booking_advance_percent: h.booking_advance_percent ?? 25,
                                         is_active: h.is_active,
                                         featured: h.featured || 0,
                                         display_order: h.display_order || 0
                                       });
+                                      setHomestayCustomRegion('');
                                       setIsHomestayModalOpen(true);
                                     }}
                                     title="Edit Homestay"
@@ -5022,21 +5577,30 @@ export default function AdminDashboardPage({ onNavigate }) {
                       ))}
                     </div>
 
-                    <div style={{ position: 'relative', width: '280px' }}>
-                      <Search size={16} color="#9CA3AF" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }} />
-                      <input
-                        type="text"
-                        placeholder="Search booking ID, guest, phone..."
-                        value={homestayBookingSearch}
-                        onChange={(e) => setHomestayBookingSearch(e.target.value)}
-                        style={{
-                          width: '100%',
-                          padding: '7px 10px 7px 32px',
-                          borderRadius: '6px',
-                          border: '1px solid #D1D5DB',
-                          fontSize: '0.82rem'
-                        }}
-                      />
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        onClick={loadDashboardData}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '7px 12px', borderRadius: '6px', backgroundColor: '#F3F4F6', color: '#374151', border: '1px solid #D1D5DB', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        <RotateCcw size={13} /> Refresh
+                      </button>
+                      <div style={{ position: 'relative', width: '280px' }}>
+                        <Search size={16} color="#9CA3AF" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }} />
+                        <input
+                          type="text"
+                          placeholder="Search booking ID, guest, phone..."
+                          value={homestayBookingSearch}
+                          onChange={(e) => setHomestayBookingSearch(e.target.value)}
+                          style={{
+                            width: '100%',
+                            padding: '7px 10px 7px 32px',
+                            borderRadius: '6px',
+                            border: '1px solid #D1D5DB',
+                            fontSize: '0.82rem'
+                          }}
+                        />
+                      </div>
                     </div>
                   </div>
 
@@ -5459,24 +6023,54 @@ export default function AdminDashboardPage({ onNavigate }) {
               </div>
 
               {/* Row 3: Images with Direct File Upload & Live Visual Previews */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.25rem' }}>
-                <MediaUploadField
-                  label="Thumbnail Image"
-                  sublabel="Card Photo (16:10 Ratio)"
-                  value={packageForm.thumbnail}
-                  onChange={(url) => setPackageForm({ ...packageForm, thumbnail: url })}
-                  token={token}
-                  placeholder="https://... or click Upload File"
-                />
+              <div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.25rem' }}>
+                  <MediaUploadField
+                    label="Main Card Poster / Thumbnail"
+                    sublabel="Shown on Homepage & Tour Cards (16:10)"
+                    value={packageForm.thumbnail}
+                    onChange={(url) => setPackageForm((prev) => {
+                      const prevDefault = !prev.featured_image || prev.featured_image === prev.thumbnail || prev.featured_image.startsWith('https://images.unsplash.com/photo-1544735716-392fe2489ffa');
+                      return {
+                        ...prev,
+                        thumbnail: url,
+                        featured_image: prevDefault ? url : prev.featured_image
+                      };
+                    })}
+                    token={token}
+                    placeholder="https://... or click Upload File"
+                  />
 
-                <MediaUploadField
-                  label="Hero / Featured Image"
-                  sublabel="Banner Header Cover"
-                  value={packageForm.featured_image}
-                  onChange={(url) => setPackageForm({ ...packageForm, featured_image: url })}
-                  token={token}
-                  placeholder="https://... or click Upload File"
-                />
+                  <MediaUploadField
+                    label="Hero / Featured Image"
+                    sublabel="Banner Cover on Package Detail Page"
+                    value={packageForm.featured_image}
+                    onChange={(url) => setPackageForm((prev) => {
+                      const prevDefault = !prev.thumbnail || prev.thumbnail === prev.featured_image || prev.thumbnail.startsWith('https://images.unsplash.com/photo-1544735716-392fe2489ffa');
+                      return {
+                        ...prev,
+                        featured_image: url,
+                        thumbnail: prevDefault ? url : prev.thumbnail
+                      };
+                    })}
+                    token={token}
+                    placeholder="https://... or click Upload File"
+                  />
+                </div>
+                <div style={{ marginTop: '6px', display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const chosen = packageForm.thumbnail || packageForm.featured_image;
+                      if (chosen) {
+                        setPackageForm(prev => ({ ...prev, thumbnail: chosen, featured_image: chosen }));
+                      }
+                    }}
+                    style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--color-secondary)', background: 'none', border: '1px solid #CBD5E1', borderRadius: '6px', padding: '4px 10px', cursor: 'pointer' }}
+                  >
+                    🔄 Sync same photo for both Card Poster &amp; Banner
+                  </button>
+                </div>
               </div>
 
               {/* Package Gallery Images Section (Carousel / Slider) */}
@@ -6673,7 +7267,12 @@ export default function AdminDashboardPage({ onNavigate }) {
                   {selectedCarRentalLead.return_date && (
                     <span style={{ fontSize: '0.85rem', color: '#4B5563', display: 'block', marginTop: '2px' }}>🔄 Return Date: {selectedCarRentalLead.return_date}</span>
                   )}
-                  <span style={{ fontSize: '0.85rem', color: '#4B5563', display: 'block', marginTop: '2px' }}>👥 Passengers: <strong>{selectedCarRentalLead.passengers || 1} passenger(s)</strong></span>
+                  <span style={{ fontSize: '0.85rem', color: '#4B5563', display: 'block', marginTop: '2px' }}>👥 Passengers: <strong>{selectedCarRentalLead.passengers || selectedCarRentalLead.passengers_count || 1} passenger(s)</strong></span>
+                  {Number(selectedCarRentalLead.quoted_price) > 0 && (
+                    <span style={{ fontSize: '0.85rem', color: '#059669', display: 'block', marginTop: '2px', fontWeight: 700 }}>
+                      💰 Quoted Price: ₹{Number(selectedCarRentalLead.quoted_price).toLocaleString('en-IN')}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -6685,7 +7284,7 @@ export default function AdminDashboardPage({ onNavigate }) {
                     <strong>From:</strong> {selectedCarRentalLead.pickup_location || 'N/A'}
                   </div>
                   <div style={{ fontSize: '0.9rem', color: '#4B5563', marginTop: '2px' }}>
-                    <strong>To:</strong> {selectedCarRentalLead.dropoff_location || 'Local / Sightseeing'}
+                    <strong>To:</strong> {selectedCarRentalLead.dropoff_location || selectedCarRentalLead.drop_location || 'Local / Sightseeing'}
                   </div>
                 </div>
                 <div>
@@ -6700,12 +7299,19 @@ export default function AdminDashboardPage({ onNavigate }) {
               </div>
 
               {/* Requirements & Notes */}
-              {selectedCarRentalLead.special_requirements && (
+              {(selectedCarRentalLead.special_requirements || selectedCarRentalLead.service_requirements || selectedCarRentalLead.admin_notes) && (
                 <div style={{ padding: '1rem', backgroundColor: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: '8px' }}>
-                  <span style={{ fontSize: '0.75rem', color: '#92400E', fontWeight: 700, textTransform: 'uppercase', display: 'block', marginBottom: '4px' }}>Special Requirements & Notes</span>
-                  <p style={{ margin: 0, fontSize: '0.85rem', color: '#78350F', whiteSpace: 'pre-wrap' }}>
-                    {selectedCarRentalLead.special_requirements}
-                  </p>
+                  <span style={{ fontSize: '0.75rem', color: '#92400E', fontWeight: 700, textTransform: 'uppercase', display: 'block', marginBottom: '4px' }}>Special Requirements &amp; Notes</span>
+                  {(selectedCarRentalLead.special_requirements || selectedCarRentalLead.service_requirements) && (
+                    <p style={{ margin: '0 0 6px 0', fontSize: '0.85rem', color: '#78350F', whiteSpace: 'pre-wrap' }}>
+                      {selectedCarRentalLead.special_requirements || selectedCarRentalLead.service_requirements}
+                    </p>
+                  )}
+                  {selectedCarRentalLead.admin_notes && (
+                    <p style={{ margin: 0, fontSize: '0.82rem', color: '#92400E', fontStyle: 'italic' }}>
+                      Admin Note: {selectedCarRentalLead.admin_notes}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -6713,7 +7319,7 @@ export default function AdminDashboardPage({ onNavigate }) {
               <div>
                 <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '6px' }}>Update Enquiry Status</label>
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  {['NEW', 'CONTACTED', 'CONFIRMED', 'COMPLETED', 'CANCELLED'].map((st) => (
+                  {['New', 'Contacted', 'Confirmed', 'Completed', 'Cancelled'].map((st) => (
                     <button
                       key={st}
                       type="button"
@@ -6724,8 +7330,8 @@ export default function AdminDashboardPage({ onNavigate }) {
                         fontSize: '0.8rem',
                         fontWeight: 700,
                         border: '1px solid #D1D5DB',
-                        backgroundColor: selectedCarRentalLead.status === st ? 'var(--color-primary)' : '#FFFFFF',
-                        color: selectedCarRentalLead.status === st ? '#FFFFFF' : '#374151',
+                        backgroundColor: (selectedCarRentalLead.status || '').toLowerCase() === st.toLowerCase() ? 'var(--color-primary)' : '#FFFFFF',
+                        color: (selectedCarRentalLead.status || '').toLowerCase() === st.toLowerCase() ? '#FFFFFF' : '#374151',
                         cursor: 'pointer'
                       }}
                     >
@@ -6737,28 +7343,48 @@ export default function AdminDashboardPage({ onNavigate }) {
 
               {/* Footer Actions */}
               <div style={{ borderTop: '1px solid #E5E7EB', paddingTop: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-                <a
-                  href={`https://wa.me/${formatWhatsAppNumber(selectedCarRentalLead.whatsapp_number || selectedCarRentalLead.phone)}?text=${encodeURIComponent(`Hi ${selectedCarRentalLead.name}, greetings from Journey Architect Car Rental regarding your enquiry (${selectedCarRentalLead.lead_id}) for ${selectedCarRentalLead.car_type || 'a vehicle'} on ${selectedCarRentalLead.travel_date}. We have sanitized cabs and verified drivers ready.`)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    padding: '8px 16px',
-                    backgroundColor: '#25D366',
-                    color: '#FFFFFF',
-                    border: 'none',
-                    borderRadius: '6px',
-                    fontWeight: 700,
-                    textDecoration: 'none',
-                    cursor: 'pointer',
-                    boxShadow: '0 2px 6px rgba(37,211,102,0.3)'
-                  }}
-                >
-                  <MessageCircle size={16} />
-                  <span>Chat on WhatsApp</span>
-                </a>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <a
+                    href={`https://wa.me/${formatWhatsAppNumber(selectedCarRentalLead.whatsapp_number || selectedCarRentalLead.phone)}?text=${encodeURIComponent(`Hi ${selectedCarRentalLead.name}, greetings from Journey Architect Car Rental regarding your enquiry (${selectedCarRentalLead.lead_id}) for ${selectedCarRentalLead.car_type || 'a vehicle'} on ${selectedCarRentalLead.travel_date}. We have sanitized cabs and verified drivers ready.`)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '8px 16px',
+                      backgroundColor: '#25D366',
+                      color: '#FFFFFF',
+                      border: 'none',
+                      borderRadius: '6px',
+                      fontWeight: 700,
+                      textDecoration: 'none',
+                      cursor: 'pointer',
+                      boxShadow: '0 2px 6px rgba(37,211,102,0.3)'
+                    }}
+                  >
+                    <MessageCircle size={16} />
+                    <span>Chat on WhatsApp</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenEditCarLead(selectedCarRentalLead)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '8px 16px',
+                      backgroundColor: '#1D4ED8',
+                      color: '#FFFFFF',
+                      border: 'none',
+                      borderRadius: '6px',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <Edit3 size={15} /> Edit Customer, Date &amp; Route
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={() => setSelectedCarRentalLead(null)}
@@ -7475,16 +8101,50 @@ export default function AdminDashboardPage({ onNavigate }) {
                     Region
                   </label>
                   <select
-                    value={homestayForm.region}
-                    onChange={(e) => setHomestayForm({ ...homestayForm, region: e.target.value })}
+                    value={[
+                      'North Bengal', 'West Bengal', 'Eastern India', 'Sikkim', 'Dooars',
+                      'Kalimpong', 'Santiniketan & Birbhum', 'Sundarbans & Coastal Bengal',
+                      'Purulia & Bankura Hills', 'Offbeat Bengal'
+                    ].includes(homestayForm.region) ? homestayForm.region : '__CUSTOM__'}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '__CUSTOM__') {
+                        setHomestayForm({ ...homestayForm, region: homestayCustomRegion || '' });
+                      } else {
+                        setHomestayCustomRegion('');
+                        setHomestayForm({ ...homestayForm, region: val });
+                      }
+                    }}
                     style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}
                   >
+                    <option value="West Bengal">West Bengal</option>
+                    <option value="Eastern India">Eastern India</option>
                     <option value="North Bengal">North Bengal / Darjeeling</option>
                     <option value="Sikkim">Sikkim Himalayas</option>
-                    <option value="Dooars">Dooars & River Valley</option>
-                    <option value="Kalimpong">Kalimpong & Lava</option>
+                    <option value="Dooars">Dooars &amp; River Valley</option>
+                    <option value="Kalimpong">Kalimpong &amp; Lava</option>
+                    <option value="Santiniketan & Birbhum">Santiniketan &amp; Birbhum</option>
+                    <option value="Sundarbans & Coastal Bengal">Sundarbans &amp; Coastal Bengal</option>
+                    <option value="Purulia & Bankura Hills">Purulia &amp; Bankura Hills</option>
                     <option value="Offbeat Bengal">Offbeat Countryside</option>
+                    <option value="__CUSTOM__">+ Custom Region (Type Your Own)</option>
                   </select>
+                  {![
+                    'North Bengal', 'West Bengal', 'Eastern India', 'Sikkim', 'Dooars',
+                    'Kalimpong', 'Santiniketan & Birbhum', 'Sundarbans & Coastal Bengal',
+                    'Purulia & Bankura Hills', 'Offbeat Bengal'
+                  ].includes(homestayForm.region) && (
+                    <input
+                      type="text"
+                      placeholder="Type custom region name (e.g. Northeast / Meghalaya)..."
+                      value={homestayForm.region}
+                      onChange={(e) => {
+                        setHomestayCustomRegion(e.target.value);
+                        setHomestayForm({ ...homestayForm, region: e.target.value });
+                      }}
+                      style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #3B82F6', fontSize: '0.83rem', marginTop: '6px' }}
+                    />
+                  )}
                 </div>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: 'var(--color-primary)', marginBottom: '4px' }}>
@@ -7536,8 +8196,14 @@ export default function AdminDashboardPage({ onNavigate }) {
                     type="number"
                     min="0"
                     max="100"
-                    value={homestayForm.booking_advance_percent}
-                    onChange={(e) => setHomestayForm({ ...homestayForm, booking_advance_percent: parseInt(e.target.value) || 30 })}
+                    value={homestayForm.booking_advance_percent ?? 25}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setHomestayForm({
+                        ...homestayForm,
+                        booking_advance_percent: raw === '' ? '' : Math.min(100, Math.max(0, parseInt(raw, 10) || 0))
+                      });
+                    }}
                     style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}
                   />
                 </div>
@@ -7596,13 +8262,62 @@ export default function AdminDashboardPage({ onNavigate }) {
 
               {/* Photo Gallery Management */}
               <div style={{ backgroundColor: '#F9FAFB', padding: '14px', borderRadius: '10px', border: '1px solid #E5E7EB' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-                  <label style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--color-primary)' }}>
-                    📸 Homestay Photo Gallery ({homestayForm.gallery_images?.length || 0} Photos)
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+                  <div>
+                    <label style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--color-primary)', display: 'block' }}>
+                      📸 Homestay Photo Gallery ({homestayForm.gallery_images?.length || 0} Photos)
+                    </label>
+                    <span style={{ fontSize: '0.72rem', color: '#6B7280' }}>
+                      Upload from your device or paste photo links for the property gallery &amp; lightbox
+                    </span>
+                  </div>
+
+                  <label style={{
+                    padding: '7px 14px',
+                    backgroundColor: uploadingHomestayGallery ? '#9CA3AF' : '#059669',
+                    color: '#FFFFFF',
+                    borderRadius: '6px',
+                    fontSize: '0.8rem',
+                    fontWeight: 700,
+                    cursor: uploadingHomestayGallery ? 'not-allowed' : 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px'
+                  }}>
+                    <Upload size={14} />
+                    <span>{uploadingHomestayGallery ? 'Uploading...' : '+ Upload Photo(s)'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      disabled={uploadingHomestayGallery}
+                      style={{ display: 'none' }}
+                      onChange={async (e) => {
+                        const files = Array.from(e.target.files || []);
+                        if (files.length === 0) return;
+                        setUploadingHomestayGallery(true);
+                        try {
+                          const uploadedUrls = [];
+                          for (const file of files) {
+                            const res = await ApiClient.uploadAdminMedia(token, file);
+                            if (res?.url) uploadedUrls.push(res.url);
+                          }
+                          if (uploadedUrls.length > 0) {
+                            setHomestayForm((prev) => ({
+                              ...prev,
+                              gallery_images: [...(prev.gallery_images || []), ...uploadedUrls]
+                            }));
+                            showFeedback(`Uploaded ${uploadedUrls.length} gallery photo(s)!`);
+                          }
+                        } catch (err) {
+                          alert('Failed to upload gallery photo: ' + err.message);
+                        } finally {
+                          setUploadingHomestayGallery(false);
+                          e.target.value = '';
+                        }
+                      }}
+                    />
                   </label>
-                  <span style={{ fontSize: '0.72rem', color: '#6B7280' }}>
-                    Photos appear in the property gallery & full-screen lightbox
-                  </span>
                 </div>
 
                 {/* Thumbnails List */}
@@ -7645,28 +8360,44 @@ export default function AdminDashboardPage({ onNavigate }) {
                   </div>
                 )}
 
-                {/* Add new photo to gallery */}
+                {/* Add new photo via URL */}
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                   <input
                     type="text"
-                    placeholder="Paste image URL to add to gallery..."
+                    placeholder="Or paste an image URL here and click + Add URL..."
                     value={homestayForm.newGalleryImageUrl || ''}
                     onChange={(e) => setHomestayForm({ ...homestayForm, newGalleryImageUrl: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        const url = homestayForm.newGalleryImageUrl?.trim();
+                        if (!url) return;
+                        setHomestayForm({
+                          ...homestayForm,
+                          gallery_images: [...(homestayForm.gallery_images || []), url],
+                          newGalleryImageUrl: ''
+                        });
+                      }
+                    }}
                     style={{ flex: 1, padding: '7px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.82rem' }}
                   />
                   <button
                     type="button"
                     onClick={() => {
-                      if (!homestayForm.newGalleryImageUrl?.trim()) return;
+                      const url = homestayForm.newGalleryImageUrl?.trim();
+                      if (!url) {
+                        alert('Please paste an image URL first OR click the green "+ Upload Photo(s)" button above to upload from your computer/phone.');
+                        return;
+                      }
                       setHomestayForm({
                         ...homestayForm,
-                        gallery_images: [...(homestayForm.gallery_images || []), homestayForm.newGalleryImageUrl.trim()],
+                        gallery_images: [...(homestayForm.gallery_images || []), url],
                         newGalleryImageUrl: ''
                       });
                     }}
                     style={{ padding: '7px 14px', borderRadius: '6px', backgroundColor: 'var(--color-primary)', color: '#FFFFFF', border: 'none', fontSize: '0.82rem', fontWeight: 700, cursor: 'pointer' }}
                   >
-                    + Add Photo
+                    + Add URL
                   </button>
                 </div>
               </div>
@@ -7918,6 +8649,354 @@ export default function AdminDashboardPage({ onNavigate }) {
                   style={{ padding: '10px 24px', borderRadius: '6px', backgroundColor: 'var(--color-secondary, #167C80)', color: '#FFFFFF', border: 'none', fontWeight: 700, cursor: 'pointer', boxShadow: '0 2px 6px rgba(22, 124, 128, 0.25)' }}
                 >
                   {editingHomestay ? 'Save Changes' : 'Create Homestay'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: ADD / EDIT CAR FLEET VEHICLE (PHOTO & PRICE) */}
+      {isCarFleetModalOpen && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(11, 27, 43, 0.72)', zIndex: 1300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
+          <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', width: '100%', maxWidth: '640px', maxHeight: '90vh', overflowY: 'auto', boxShadow: '0 24px 64px rgba(0,0,0,0.35)' }}>
+            <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid #E5E7EB', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: 'var(--color-primary)' }}>
+                🚗 {editingCarFleet ? `Edit Vehicle: ${editingCarFleet.name}` : 'Add Vehicle to Car Fleet'}
+              </h3>
+              <button type="button" onClick={() => setIsCarFleetModalOpen(false)} style={{ background: 'none', border: 'none', color: '#6B7280', cursor: 'pointer' }}>
+                <X size={20} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveCarFleet} style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: '4px' }}>Vehicle Name *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Toyota Innova Crysta"
+                    value={carFleetForm.name}
+                    onChange={(e) => setCarFleetForm({ ...carFleetForm, name: e.target.value })}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: '4px' }}>Category</label>
+                  <select
+                    value={carFleetForm.category}
+                    onChange={(e) => setCarFleetForm({ ...carFleetForm, category: e.target.value })}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}
+                  >
+                    <option value="Sedan (Dzire / Etios)">Sedan (Dzire / Etios)</option>
+                    <option value="Innova / Ertiga (SUV)">Innova / Ertiga (SUV)</option>
+                    <option value="Hills 4WD SUV">Hills 4WD SUV (Scorpio / Bolero)</option>
+                    <option value="Hatchback (Swift / WagonR)">Hatchback (Swift / WagonR)</option>
+                    <option value="Tempo Traveller / Mini-Bus">Tempo Traveller / Mini-Bus</option>
+                    <option value="Luxury / Premium">Luxury / Premium</option>
+                  </select>
+                </div>
+              </div>
+
+              <MediaUploadField
+                label="Vehicle Photo *"
+                sublabel="Shown on Admin Panel & Website Fleet Showcase"
+                value={carFleetForm.image_url}
+                onChange={(url) => setCarFleetForm({ ...carFleetForm, image_url: url })}
+                token={token}
+                placeholder="https://... or click Upload File"
+              />
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '0.9rem' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: '4px' }}>Price Per Day (₹) *</label>
+                  <input
+                    type="number"
+                    min="0"
+                    required
+                    value={carFleetForm.price_per_day}
+                    onChange={(e) => setCarFleetForm({ ...carFleetForm, price_per_day: Number(e.target.value) || 0 })}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: '4px' }}>Rate Per Km (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={carFleetForm.price_per_km}
+                    onChange={(e) => setCarFleetForm({ ...carFleetForm, price_per_km: Number(e.target.value) || 0 })}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: '4px' }}>Seats</label>
+                  <input
+                    type="number"
+                    min="2"
+                    max="60"
+                    value={carFleetForm.seats}
+                    onChange={(e) => setCarFleetForm({ ...carFleetForm, seats: parseInt(e.target.value, 10) || 4 })}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.9rem' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: '4px' }}>AC / Comfort</label>
+                  <input
+                    type="text"
+                    value={carFleetForm.ac_type}
+                    onChange={(e) => setCarFleetForm({ ...carFleetForm, ac_type: e.target.value })}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: '4px' }}>Fuel Type</label>
+                  <input
+                    type="text"
+                    value={carFleetForm.fuel_type}
+                    onChange={(e) => setCarFleetForm({ ...carFleetForm, fuel_type: e.target.value })}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: '4px' }}>Tariff Note</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 8 Hrs / 80 Km Local"
+                    value={carFleetForm.base_fare_label}
+                    onChange={(e) => setCarFleetForm({ ...carFleetForm, base_fare_label: e.target.value })}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: '4px' }}>Vehicle Description</label>
+                <textarea
+                  rows="2"
+                  placeholder="Highlights, carrier availability, mountain permit suitability..."
+                  value={carFleetForm.description}
+                  onChange={(e) => setCarFleetForm({ ...carFleetForm, description: e.target.value })}
+                  style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '0.75rem', borderTop: '1px solid #E5E7EB' }}>
+                <button type="button" onClick={() => setIsCarFleetModalOpen(false)} style={{ padding: '8px 16px', borderRadius: '6px', backgroundColor: '#F3F4F6', border: '1px solid #D1D5DB', fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
+                <button type="submit" style={{ padding: '8px 20px', borderRadius: '6px', backgroundColor: '#059669', color: '#FFFFFF', border: 'none', fontWeight: 700, cursor: 'pointer' }}>
+                  {editingCarFleet ? 'Save Vehicle Changes' : 'Add Vehicle to Fleet'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: ADD / EDIT CAR RENTAL CUSTOMER ENQUIRY / BOOKING */}
+      {isCarLeadModalOpen && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(11, 27, 43, 0.72)', zIndex: 1300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
+          <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', width: '100%', maxWidth: '680px', maxHeight: '90vh', overflowY: 'auto', boxShadow: '0 24px 64px rgba(0,0,0,0.35)' }}>
+            <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid #E5E7EB', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: 'var(--color-primary)' }}>
+                {editingCarLead ? `Edit Car Rental Lead: ${editingCarLead.lead_id}` : 'Add New Car Rental Booking / Lead'}
+              </h3>
+              <button type="button" onClick={() => setIsCarLeadModalOpen(false)} style={{ background: 'none', border: 'none', color: '#6B7280', cursor: 'pointer' }}>
+                <X size={20} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveCarLead} style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.9rem' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Customer Name *</label>
+                  <input type="text" required value={carLeadForm.name} onChange={(e) => setCarLeadForm({ ...carLeadForm, name: e.target.value })} style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Phone Number *</label>
+                  <input type="text" required value={carLeadForm.phone} onChange={(e) => setCarLeadForm({ ...carLeadForm, phone: e.target.value })} style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>WhatsApp Number</label>
+                  <input type="text" value={carLeadForm.whatsapp_number} onChange={(e) => setCarLeadForm({ ...carLeadForm, whatsapp_number: e.target.value })} style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }} />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.9rem' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Travel Pickup Date</label>
+                  <input type="date" value={carLeadForm.travel_date} onChange={(e) => setCarLeadForm({ ...carLeadForm, travel_date: e.target.value })} style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Return Date</label>
+                  <input type="date" value={carLeadForm.return_date} onChange={(e) => setCarLeadForm({ ...carLeadForm, return_date: e.target.value })} style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Quoted Price (₹)</label>
+                  <input type="number" min="0" value={carLeadForm.quoted_price} onChange={(e) => setCarLeadForm({ ...carLeadForm, quoted_price: Number(e.target.value) || 0 })} style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }} />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.9rem' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Pickup Location *</label>
+                  <input type="text" placeholder="e.g. Kolkata / NJP" value={carLeadForm.pickup_location} onChange={(e) => setCarLeadForm({ ...carLeadForm, pickup_location: e.target.value })} style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Drop / Route Destination *</label>
+                  <input type="text" placeholder="e.g. Gangtok / Darjeeling" value={carLeadForm.dropoff_location} onChange={(e) => setCarLeadForm({ ...carLeadForm, dropoff_location: e.target.value })} style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }} />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.9rem' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Vehicle Selected</label>
+                  <input
+                    type="text"
+                    list="admin-fleet-car-options"
+                    value={carLeadForm.car_type}
+                    onChange={(e) => setCarLeadForm({ ...carLeadForm, car_type: e.target.value })}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}
+                  />
+                  <datalist id="admin-fleet-car-options">
+                    {carFleet.map(c => <option key={c.id} value={c.name} />)}
+                    <option value="Sedan (Dzire / Etios)" />
+                    <option value="Innova / Ertiga (SUV)" />
+                    <option value="Tempo Traveller / Mini-Bus" />
+                  </datalist>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Passengers</label>
+                  <input type="number" min="1" max="60" value={carLeadForm.passengers_count} onChange={(e) => setCarLeadForm({ ...carLeadForm, passengers_count: parseInt(e.target.value, 10) || 1 })} style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Status</label>
+                  <select value={carLeadForm.status} onChange={(e) => setCarLeadForm({ ...carLeadForm, status: e.target.value })} style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}>
+                    <option value="New">New</option>
+                    <option value="Contacted">Contacted</option>
+                    <option value="Confirmed">Confirmed</option>
+                    <option value="Completed">Completed</option>
+                    <option value="Cancelled">Cancelled</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Trip Notes &amp; Admin Instructions</label>
+                <textarea rows="2" value={carLeadForm.service_requirements} onChange={(e) => setCarLeadForm({ ...carLeadForm, service_requirements: e.target.value })} style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }} />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '0.75rem', borderTop: '1px solid #E5E7EB' }}>
+                <button type="button" onClick={() => setIsCarLeadModalOpen(false)} style={{ padding: '8px 16px', borderRadius: '6px', backgroundColor: '#F3F4F6', border: '1px solid #D1D5DB', fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
+                <button type="submit" style={{ padding: '8px 20px', borderRadius: '6px', backgroundColor: 'var(--color-primary)', color: '#FFFFFF', border: 'none', fontWeight: 700, cursor: 'pointer' }}>
+                  {editingCarLead ? 'Save Updated Details' : 'Create Booking / Lead'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: RECORD / EDIT PAYMENT TRANSACTION */}
+      {isPaymentModalOpen && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(11, 27, 43, 0.72)', zIndex: 1300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
+          <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', width: '100%', maxWidth: '580px', maxHeight: '90vh', overflowY: 'auto', boxShadow: '0 24px 64px rgba(0,0,0,0.35)' }}>
+            <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid #E5E7EB', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: 'var(--color-primary)' }}>
+                💳 {editingPayment ? `Edit Payment: ${editingPayment.payment_reference}` : 'Record New Payment Transaction'}
+              </h3>
+              <button type="button" onClick={() => setIsPaymentModalOpen(false)} style={{ background: 'none', border: 'none', color: '#6B7280', cursor: 'pointer' }}>
+                <X size={20} />
+              </button>
+            </div>
+            <form onSubmit={handleSavePayment} style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.9rem' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Payment Source</label>
+                  <select value={paymentForm.payment_source} onChange={(e) => setPaymentForm({ ...paymentForm, payment_source: e.target.value })} style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}>
+                    <option value="Tour Package">Tour Package</option>
+                    <option value="Homestay Booking">Homestay Booking</option>
+                    <option value="Car Rental">Car Rental</option>
+                    <option value="Catering Service">Catering Service</option>
+                    <option value="Direct / Custom">Direct / Custom</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Booking ID (Optional)</label>
+                  <input
+                    type="text"
+                    list="admin-payment-booking-ids"
+                    placeholder="e.g. JA-2026-0001 or Homestay ref"
+                    value={paymentForm.booking_ref}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const match = bookings.find(b => b.booking_id === val);
+                      setPaymentForm((prev) => ({
+                        ...prev,
+                        booking_ref: val,
+                        customer_name: match?.customer_name || prev.customer_name,
+                        customer_phone: match?.customer_phone || prev.customer_phone
+                      }));
+                    }}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}
+                  />
+                  <datalist id="admin-payment-booking-ids">
+                    {bookings.map(b => <option key={b.id} value={b.booking_id}>{b.customer_name}</option>)}
+                    {homestayBookings.map(hb => <option key={hb.id} value={hb.booking_id}>{hb.guest_name}</option>)}
+                  </datalist>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.9rem' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Customer Name *</label>
+                  <input type="text" required value={paymentForm.customer_name} onChange={(e) => setPaymentForm({ ...paymentForm, customer_name: e.target.value })} style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Phone Number</label>
+                  <input type="text" value={paymentForm.customer_phone} onChange={(e) => setPaymentForm({ ...paymentForm, customer_phone: e.target.value })} style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }} />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.9rem' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Amount (₹) *</label>
+                  <input type="number" min="1" required value={paymentForm.amount} onChange={(e) => setPaymentForm({ ...paymentForm, amount: e.target.value })} style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Method</label>
+                  <select value={paymentForm.payment_method} onChange={(e) => setPaymentForm({ ...paymentForm, payment_method: e.target.value })} style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}>
+                    <option value="upi">UPI / GPay / PhonePe</option>
+                    <option value="cash">Cash</option>
+                    <option value="bank_transfer">Bank Transfer (NEFT/IMPS)</option>
+                    <option value="card">Card</option>
+                    <option value="razorpay">Razorpay Online</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Status</label>
+                  <select value={paymentForm.status} onChange={(e) => setPaymentForm({ ...paymentForm, status: e.target.value })} style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}>
+                    <option value="SUCCESS">SUCCESS</option>
+                    <option value="PENDING">PENDING</option>
+                    <option value="FAILED">FAILED</option>
+                    <option value="REFUNDED">REFUNDED</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Payment Date &amp; Notes</label>
+                <div style={{ display: 'grid', gridTemplateColumns: '160px 1fr', gap: '8px' }}>
+                  <input type="date" value={paymentForm.paid_at} onChange={(e) => setPaymentForm({ ...paymentForm, paid_at: e.target.value })} style={{ padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }} />
+                  <input type="text" placeholder="UTR number, remarks, advance/final payment note..." value={paymentForm.notes} onChange={(e) => setPaymentForm({ ...paymentForm, notes: e.target.value })} style={{ padding: '8px 10px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }} />
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '0.75rem', borderTop: '1px solid #E5E7EB' }}>
+                <button type="button" onClick={() => setIsPaymentModalOpen(false)} style={{ padding: '8px 16px', borderRadius: '6px', backgroundColor: '#F3F4F6', border: '1px solid #D1D5DB', fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
+                <button type="submit" style={{ padding: '8px 20px', borderRadius: '6px', backgroundColor: '#059669', color: '#FFFFFF', border: 'none', fontWeight: 700, cursor: 'pointer' }}>
+                  {editingPayment ? 'Save Payment Changes' : 'Save Payment Record'}
                 </button>
               </div>
             </form>

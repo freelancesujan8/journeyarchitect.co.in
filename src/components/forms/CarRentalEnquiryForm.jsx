@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Car, Calendar, Users, MapPin, Send, CheckCircle2, MessageCircle, AlertCircle, Shield } from 'lucide-react';
 import { Button } from '../common/Button';
 import { ApiClient } from '../../api/client';
 import { formatWhatsAppNumber } from '../../utils/whatsappInvoice';
 
-const CAR_TYPES = [
+const DEFAULT_CAR_TYPES = [
   { label: 'Sedan (Swift Dzire / Toyota Etios) — 4 Seater', value: 'Sedan (Dzire / Etios)' },
   { label: 'Spacious SUV (Innova Crysta / Ertiga) — 6-7 Seater', value: 'Innova / Ertiga (SUV)' },
   { label: 'Compact Hatchback (WagonR / Swift) — 4 Seater', value: 'Hatchback (Swift / WagonR)' },
@@ -20,7 +20,8 @@ const TRIP_TYPES = [
   'Multi-Day Sightseeing Tour (North Bengal / Odisha / Bihar)'
 ];
 
-export function CarRentalEnquiryForm({ onSuccess, isModal = false }) {
+export function CarRentalEnquiryForm({ onSuccess, isModal = false, selectedCarType = '' }) {
+  const [fleetCars, setFleetCars] = useState([]);
   const [formData, setFormData] = useState({
     name: '',
     phone: '',
@@ -31,11 +32,27 @@ export function CarRentalEnquiryForm({ onSuccess, isModal = false }) {
     return_date: '',
     pickup_location: '',
     drop_location: '',
-    car_type: 'Sedan (Dzire / Etios)',
+    car_type: selectedCarType || 'Sedan (Dzire / Etios)',
     passengers_count: 2,
     trip_type: 'Outstation Round-Trip',
     service_requirements: ''
   });
+
+  useEffect(() => {
+    ApiClient.getCarFleet()
+      .then((res) => {
+        if (res?.success && Array.isArray(res.vehicles) && res.vehicles.length > 0) {
+          setFleetCars(res.vehicles);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (selectedCarType) {
+      setFormData((prev) => ({ ...prev, car_type: selectedCarType }));
+    }
+  }, [selectedCarType]);
 
   const [status, setStatus] = useState('idle'); // 'idle' | 'submitting' | 'success' | 'error'
   const [errorMessage, setErrorMessage] = useState('');
@@ -352,9 +369,15 @@ export function CarRentalEnquiryForm({ onSuccess, isModal = false }) {
             onChange={handleChange}
             style={{ width: '100%', padding: '11px 14px', borderRadius: '8px', border: '1px solid var(--color-border)', fontSize: '0.95rem', backgroundColor: '#FFFFFF' }}
           >
-            {CAR_TYPES.map(c => (
-              <option key={c.value} value={c.value}>{c.label}</option>
-            ))}
+            {fleetCars.length > 0
+              ? fleetCars.map(car => (
+                  <option key={car.id} value={car.name}>
+                    {car.name} — {car.seats} Seater (₹{Number(car.price_per_day || 0).toLocaleString('en-IN')}/day)
+                  </option>
+                ))
+              : DEFAULT_CAR_TYPES.map(c => (
+                  <option key={c.value} value={c.value}>{c.label}</option>
+                ))}
           </select>
         </div>
 
