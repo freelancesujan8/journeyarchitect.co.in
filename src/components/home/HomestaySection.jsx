@@ -282,7 +282,7 @@ export function HomestaySection({ onOpenTripPlanner, navigate }) {
                     <div style={{ position: 'absolute', bottom: '12px', left: '12px', right: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', color: '#FFFFFF' }}>
                       <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: 'rgba(0, 0, 0, 0.55)', padding: '4px 10px', borderRadius: '20px', fontSize: '0.75rem', fontWeight: 600, backdropFilter: 'blur(4px)' }}>
                         <MapPin size={13} color="#F4A340" />
-                        <span>{h.location}</span>
+                        <span>{h.location}{h.state ? `, ${h.state}` : ''}</span>
                       </div>
                       <div style={{ textAlign: 'right' }}>
                         <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#FFFFFF', lineHeight: 1 }}>

@@ -459,21 +459,6 @@ export function Footer({ navigate, onOpenLegalModal, onOpenTripPlanner }) {
                   🚗 Premium Car Rental
                 </a>
               </li>
-              {popularTours.slice(0, 3).map((item, idx) => (
-                <li key={idx}>
-                  <a
-                    href={item.path}
-                    onClick={(e) => handleNavClick(e, item.path)}
-                    style={{
-                      color: 'rgba(255, 255, 255, 0.65)',
-                      fontSize: '0.825rem',
-                      textDecoration: 'none'
-                    }}
-                  >
-                    • {item.label}
-                  </a>
-                </li>
-              ))}
             </ul>
           </div>
 

@@ -691,6 +691,9 @@ export function initDatabase() {
   if (!homestayCols.includes('nearby_attractions')) {
     db.exec(`ALTER TABLE homestays ADD COLUMN nearby_attractions TEXT DEFAULT '[]';`);
   }
+  if (!homestayCols.includes('state')) {
+    db.exec(`ALTER TABLE homestays ADD COLUMN state TEXT DEFAULT '';`);
+  }
 
   db.exec(`
     -- 17. Homestay Bookings table

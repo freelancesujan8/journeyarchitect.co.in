@@ -121,7 +121,7 @@ export function generateBookingPDF(booking) {
   doc.setFont('helvetica', 'bold');
   doc.text('Duration:', (pageWidth / 2) + 8, y + 22);
   doc.setFont('helvetica', 'normal');
-  doc.text(`${booking.duration_days || 5} Days / ${booking.duration_nights || 4} Nights`, (pageWidth / 2) + 28, y + 22);
+  doc.text(`${booking.duration_days || 5} Days / ${(booking.duration_nights !== undefined && booking.duration_nights !== null) ? booking.duration_nights : 4} Nights`, (pageWidth / 2) + 28, y + 22);
 
   doc.setFont('helvetica', 'bold');
   doc.text('Travelers:', (pageWidth / 2) + 8, y + 29);

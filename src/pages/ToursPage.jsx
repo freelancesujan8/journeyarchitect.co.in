@@ -141,8 +141,10 @@ export function ToursPage({ onOpenTripPlanner, navigate }) {
                 const isSoldOut = pkg.availability_status === 'sold_out' || (remainingSeats !== null && remainingSeats === 0);
                 const thumbnail = pkg.thumbnail || pkg.featured_image || pkg.image;
                 const destinationName = pkg.destination || pkg.region || 'India';
-                const durationDays = pkg.duration_days || (pkg.duration ? parseInt(pkg.duration) : 4);
-                const durationNights = pkg.duration_nights || Math.max(1, durationDays - 1);
+                const durationDays = pkg.duration_days || (pkg.duration ? parseInt(pkg.duration, 10) : 4);
+                const durationNights = (pkg.duration_nights !== undefined && pkg.duration_nights !== null && pkg.duration_nights !== '')
+                  ? Number(pkg.duration_nights)
+                  : Math.max(0, durationDays - 1);
                 const totalPrice = pkg.total_price || 20000;
                 const bookingAmount = pkg.booking_amount || Math.round(totalPrice * 0.25);
                 const inclusions = pkg.inclusions || [];

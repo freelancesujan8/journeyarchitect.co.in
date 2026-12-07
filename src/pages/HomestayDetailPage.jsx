@@ -321,7 +321,7 @@ Hello Journey Architect team, I have submitted a booking request for this homest
                 Verified Partner Homestay
               </span>
               <span style={{ backgroundColor: '#E0F2FE', color: '#0369A1', fontSize: '0.75rem', fontWeight: 700, padding: '3px 10px', borderRadius: '999px' }}>
-                {homestay.region || 'North Bengal & Sikkim'}
+                {homestay.state ? `${homestay.state} · ` : ''}{homestay.region || 'East India'}
               </span>
               {homestay.featured === 1 && (
                 <span style={{ backgroundColor: '#FEF3C7', color: '#92400E', fontSize: '0.75rem', fontWeight: 800, padding: '3px 10px', borderRadius: '999px' }}>

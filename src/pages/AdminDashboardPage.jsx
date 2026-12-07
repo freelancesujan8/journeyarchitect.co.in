@@ -15,6 +15,19 @@ import { openWhatsAppInvoice, formatWhatsAppNumber } from '../utils/whatsappInvo
 import { AdminSidebar } from '../components/admin/AdminSidebar';
 import { CalendarManager } from '../components/admin/CalendarManager';
 
+const HOMESTAY_REGION_STATES = {
+  'East India': ['West Bengal', 'Bihar', 'Jharkhand', 'Odisha'],
+  'West India': ['Maharashtra', 'Gujarat', 'Goa', 'Rajasthan'],
+  'North India': ['Punjab', 'Haryana', 'Uttar Pradesh', 'Uttarakhand', 'Himachal Pradesh'],
+  'South India': ['Tamil Nadu', 'Kerala', 'Karnataka', 'Andhra Pradesh', 'Telangana'],
+  'Northeast India': ['Assam', 'Arunachal Pradesh', 'Manipur', 'Meghalaya', 'Mizoram', 'Nagaland', 'Tripura', 'Sikkim'],
+  'Central India': ['Madhya Pradesh', 'Chhattisgarh'],
+  'Union Territories': ['Delhi', 'Jammu & Kashmir', 'Ladakh', 'Chandigarh', 'Puducherry', 'Lakshadweep', 'Andaman & Nicobar Islands'],
+  'Himalayan Region': ['Himachal Pradesh', 'Uttarakhand', 'Sikkim', 'Jammu & Kashmir', 'Ladakh']
+};
+const HOMESTAY_REGIONS = Object.keys(HOMESTAY_REGION_STATES);
+const ALL_HOMESTAY_STATES = Array.from(new Set(Object.values(HOMESTAY_REGION_STATES).flat()));
+
 /**
  * Reusable Media Upload & Preview Field
  */
@@ -423,7 +436,8 @@ export default function AdminDashboardPage({ onNavigate }) {
       name: '',
       slug: '',
       location: '',
-      region: 'North Bengal',
+      region: 'East India',
+      state: 'West Bengal',
       price_per_night: 1500,
       room_type: 'Standard Double Room',
       max_guests: 4,
@@ -904,6 +918,8 @@ export default function AdminDashboardPage({ onNavigate }) {
     try {
       const payload = {
         ...packageForm,
+        duration_days: (packageForm.duration_days !== '' && !isNaN(parseInt(packageForm.duration_days, 10))) ? parseInt(packageForm.duration_days, 10) : 1,
+        duration_nights: (packageForm.duration_nights !== '' && packageForm.duration_nights !== null && packageForm.duration_nights !== undefined && !isNaN(parseInt(packageForm.duration_nights, 10))) ? parseInt(packageForm.duration_nights, 10) : 0,
         status: targetStatus
       };
 
@@ -5448,7 +5464,9 @@ export default function AdminDashboardPage({ onNavigate }) {
                               </td>
                               <td style={{ padding: '12px 14px' }}>
                                 <div style={{ fontWeight: 600, color: '#374151' }}>{h.location}</div>
-                                <span style={{ fontSize: '0.75rem', color: '#6B7280' }}>{h.region}</span>
+                                <span style={{ fontSize: '0.75rem', color: '#6B7280' }}>
+                                  {h.state ? `${h.state} · ` : ''}{h.region}
+                                </span>
                               </td>
                               <td style={{ padding: '12px 14px' }}>
                                 <div style={{ color: '#374151' }}>{h.room_type}</div>
@@ -5458,7 +5476,7 @@ export default function AdminDashboardPage({ onNavigate }) {
                                 ₹{Number(h.price_per_night || 0).toLocaleString('en-IN')}
                               </td>
                               <td style={{ padding: '12px 14px', color: '#4B5563' }}>
-                                {h.booking_advance_percent || 30}%
+                                {h.booking_advance_percent ?? 25}%
                               </td>
                               <td style={{ padding: '12px 14px' }}>
                                 <button
@@ -5488,7 +5506,8 @@ export default function AdminDashboardPage({ onNavigate }) {
                                         name: h.name || '',
                                         slug: h.slug || '',
                                         location: h.location || '',
-                                        region: h.region || 'North Bengal',
+                                        region: h.region || 'East India',
+                                        state: h.state || (HOMESTAY_REGION_STATES[h.region]?.[0] || ''),
                                         price_per_night: h.price_per_night || 1500,
                                         room_type: h.room_type || 'Standard Double Room',
                                         max_guests: h.max_guests || 4,
@@ -6654,7 +6673,7 @@ export default function AdminDashboardPage({ onNavigate }) {
                         <span>{packageForm.destination || 'Destination'}</span>
                       </span>
                       <span style={{ backgroundColor: 'rgba(14, 34, 53, 0.85)', color: '#FFFFFF', padding: '3px 8px', borderRadius: '20px', fontSize: '0.7rem', fontWeight: 600 }}>
-                        {packageForm.duration_days || 4}D / {packageForm.duration_nights || 3}N
+                        {packageForm.duration_days || 1}D / {(packageForm.duration_nights !== '' && packageForm.duration_nights !== undefined && packageForm.duration_nights !== null) ? packageForm.duration_nights : 0}N
                       </span>
                     </div>
                   </div>
@@ -8094,49 +8113,39 @@ export default function AdminDashboardPage({ onNavigate }) {
                 </div>
               </div>
 
-              {/* Region & Room Type */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
+              {/* Region, State / Territory, Room Type & Guests */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '1rem' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: 'var(--color-primary)', marginBottom: '4px' }}>
-                    Region
+                    Region *
                   </label>
                   <select
-                    value={[
-                      'North Bengal', 'West Bengal', 'Eastern India', 'Sikkim', 'Dooars',
-                      'Kalimpong', 'Santiniketan & Birbhum', 'Sundarbans & Coastal Bengal',
-                      'Purulia & Bankura Hills', 'Offbeat Bengal'
-                    ].includes(homestayForm.region) ? homestayForm.region : '__CUSTOM__'}
+                    value={HOMESTAY_REGIONS.includes(homestayForm.region) ? homestayForm.region : (homestayForm.region ? '__LEGACY__' : 'East India')}
                     onChange={(e) => {
-                      const val = e.target.value;
-                      if (val === '__CUSTOM__') {
+                      const nextRegion = e.target.value;
+                      if (nextRegion === '__CUSTOM__') {
                         setHomestayForm({ ...homestayForm, region: homestayCustomRegion || '' });
-                      } else {
-                        setHomestayCustomRegion('');
-                        setHomestayForm({ ...homestayForm, region: val });
+                        return;
                       }
+                      setHomestayCustomRegion('');
+                      const regionStates = HOMESTAY_REGION_STATES[nextRegion] || ALL_HOMESTAY_STATES;
+                      const keepState = regionStates.includes(homestayForm.state) ? homestayForm.state : (regionStates[0] || '');
+                      setHomestayForm({ ...homestayForm, region: nextRegion, state: keepState });
                     }}
                     style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}
                   >
-                    <option value="West Bengal">West Bengal</option>
-                    <option value="Eastern India">Eastern India</option>
-                    <option value="North Bengal">North Bengal / Darjeeling</option>
-                    <option value="Sikkim">Sikkim Himalayas</option>
-                    <option value="Dooars">Dooars &amp; River Valley</option>
-                    <option value="Kalimpong">Kalimpong &amp; Lava</option>
-                    <option value="Santiniketan & Birbhum">Santiniketan &amp; Birbhum</option>
-                    <option value="Sundarbans & Coastal Bengal">Sundarbans &amp; Coastal Bengal</option>
-                    <option value="Purulia & Bankura Hills">Purulia &amp; Bankura Hills</option>
-                    <option value="Offbeat Bengal">Offbeat Countryside</option>
+                    {HOMESTAY_REGIONS.map((reg) => (
+                      <option key={reg} value={reg}>{reg}</option>
+                    ))}
+                    {!HOMESTAY_REGIONS.includes(homestayForm.region) && homestayForm.region && (
+                      <option value="__LEGACY__">{homestayForm.region} (Existing)</option>
+                    )}
                     <option value="__CUSTOM__">+ Custom Region (Type Your Own)</option>
                   </select>
-                  {![
-                    'North Bengal', 'West Bengal', 'Eastern India', 'Sikkim', 'Dooars',
-                    'Kalimpong', 'Santiniketan & Birbhum', 'Sundarbans & Coastal Bengal',
-                    'Purulia & Bankura Hills', 'Offbeat Bengal'
-                  ].includes(homestayForm.region) && (
+                  {!HOMESTAY_REGIONS.includes(homestayForm.region) && homestayForm.region !== '__LEGACY__' && (
                     <input
                       type="text"
-                      placeholder="Type custom region name (e.g. Northeast / Meghalaya)..."
+                      placeholder="Type custom region name..."
                       value={homestayForm.region}
                       onChange={(e) => {
                         setHomestayCustomRegion(e.target.value);
@@ -8146,6 +8155,26 @@ export default function AdminDashboardPage({ onNavigate }) {
                     />
                   )}
                 </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: 'var(--color-primary)', marginBottom: '4px' }}>
+                    State / Territory *
+                  </label>
+                  <select
+                    value={homestayForm.state || ''}
+                    onChange={(e) => setHomestayForm({ ...homestayForm, state: e.target.value })}
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid #D1D5DB', fontSize: '0.85rem' }}
+                  >
+                    <option value="">-- Select State / Territory --</option>
+                    {(HOMESTAY_REGION_STATES[homestayForm.region] || ALL_HOMESTAY_STATES).map((st) => (
+                      <option key={st} value={st}>{st}</option>
+                    ))}
+                    {homestayForm.state && !(HOMESTAY_REGION_STATES[homestayForm.region] || ALL_HOMESTAY_STATES).includes(homestayForm.state) && (
+                      <option value={homestayForm.state}>{homestayForm.state}</option>
+                    )}
+                  </select>
+                </div>
+
                 <div>
                   <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: 'var(--color-primary)', marginBottom: '4px' }}>
                     Room Category / Type

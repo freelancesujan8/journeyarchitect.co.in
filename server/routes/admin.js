@@ -2708,12 +2708,12 @@ adminRouter.post('/homestays', requireAdminAuth, (req, res) => {
 
     const stmt = db.prepare(`
       INSERT INTO homestays (
-        homestay_id, name, slug, location, region, price_per_night, room_type, max_guests,
+        homestay_id, name, slug, location, region, state, price_per_night, room_type, max_guests,
         amenities, thumbnail, gallery_images, food_menu, house_rules, nearby_attractions,
         short_description, description, host_name, host_phone,
         booking_advance_percent, is_active, featured, display_order
       ) VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?,
         ?, ?, ?, ?
@@ -2725,7 +2725,8 @@ adminRouter.post('/homestays', requireAdminAuth, (req, res) => {
       data.name.trim(),
       slug,
       data.location.trim(),
-      data.region || 'North Bengal & Sikkim',
+      data.region || 'East India',
+      data.state !== undefined ? String(data.state).trim() : '',
       Number(data.price_per_night) || 1500,
       data.room_type || 'Deluxe Mountain View Room',
       parseInt(data.max_guests, 10) || 4,
@@ -2784,6 +2785,7 @@ adminRouter.put('/homestays/:id', requireAdminAuth, (req, res) => {
         slug = ?,
         location = ?,
         region = ?,
+        state = ?,
         price_per_night = ?,
         room_type = ?,
         max_guests = ?,
@@ -2808,6 +2810,7 @@ adminRouter.put('/homestays/:id', requireAdminAuth, (req, res) => {
       slug,
       data.location !== undefined ? data.location.trim() : existing.location,
       data.region !== undefined ? data.region : existing.region,
+      data.state !== undefined ? String(data.state).trim() : (existing.state || ''),
       data.price_per_night !== undefined ? Number(data.price_per_night) : existing.price_per_night,
       data.room_type !== undefined ? data.room_type : existing.room_type,
       data.max_guests !== undefined ? parseInt(data.max_guests, 10) : existing.max_guests,
