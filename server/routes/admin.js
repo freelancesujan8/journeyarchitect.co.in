@@ -704,19 +704,44 @@ function safeStringifyJson(val, fallback = []) {
   return JSON.stringify(val);
 }
 
+function parsePackageRow(pkg) {
+  if (!pkg) return null;
+  return {
+    ...pkg,
+    gallery_images: safeParseJson(pkg.gallery_images, []),
+    inclusions: safeParseJson(pkg.inclusions, []),
+    exclusions: safeParseJson(pkg.exclusions, []),
+    itinerary: safeParseJson(pkg.itinerary, [])
+  };
+}
+
+function generateUniquePackageSlug(baseText, excludeId = null) {
+  let baseSlug = (baseText || '')
+    .toString()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '');
+  if (!baseSlug) {
+    baseSlug = `draft-tour-${Date.now().toString().slice(-6)}`;
+  }
+  let candidate = baseSlug;
+  let counter = 2;
+  while (true) {
+    const existing = excludeId
+      ? db.prepare('SELECT id FROM packages WHERE slug = ? AND id != ?').get(candidate, excludeId)
+      : db.prepare('SELECT id FROM packages WHERE slug = ?').get(candidate);
+    if (!existing) return candidate;
+    candidate = `${baseSlug}-${counter++}`;
+  }
+}
+
 /**
  * GET /api/admin/packages — All packages for admin
  */
 adminRouter.get('/packages', requireAdminAuth, (req, res) => {
   try {
     const packages = db.prepare('SELECT * FROM packages ORDER BY id DESC').all();
-    const parsed = packages.map((p) => ({
-      ...p,
-      gallery_images: safeParseJson(p.gallery_images, []),
-      inclusions: safeParseJson(p.inclusions, []),
-      exclusions: safeParseJson(p.exclusions, []),
-      itinerary: safeParseJson(p.itinerary, [])
-    }));
+    const parsed = packages.map(parsePackageRow);
     res.json({ success: true, count: parsed.length, packages: parsed });
   } catch (err) {
     console.error('Error fetching admin packages:', err);
@@ -725,13 +750,25 @@ adminRouter.get('/packages', requireAdminAuth, (req, res) => {
 });
 
 /**
- * POST /api/admin/packages — Create package
+ * POST /api/admin/packages — Create package (published or draft)
  */
 adminRouter.post('/packages', requireAdminAuth, (req, res) => {
   try {
-    const data = req.body;
-    const slug = (data.slug || data.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const data = req.body || {};
+    const targetStatus = data.status === 'draft' ? 'draft' : (data.status || 'published');
+    const pkgName = (data.name || '').toString().trim() || (targetStatus === 'draft' ? 'Untitled Draft Tour' : 'New Tour Package');
+    const pkgDestination = (data.destination || '').toString().trim() || (targetStatus === 'draft' ? 'Destination TBA' : 'North Bengal / Sikkim');
+    const slug = generateUniquePackageSlug(data.slug || pkgName);
     const packageId = `PKG-${Date.now().toString().slice(-4)}`;
+
+    const parsedTotal = Number(data.total_price);
+    const totalPrice = !isNaN(parsedTotal) && (targetStatus === 'draft' ? parsedTotal >= 0 : parsedTotal > 0)
+      ? parsedTotal
+      : (targetStatus === 'draft' ? 0 : 15000);
+    const parsedAdult = Number(data.adult_price);
+    const adultPrice = !isNaN(parsedAdult) && parsedAdult > 0 && (parsedAdult !== 7500 || totalPrice === 7500)
+      ? parsedAdult
+      : totalPrice;
 
     const stmt = db.prepare(`
       INSERT INTO packages (
@@ -753,9 +790,9 @@ adminRouter.post('/packages', requireAdminAuth, (req, res) => {
 
     const result = stmt.run(
       packageId,
-      data.name,
+      pkgName,
       slug,
-      data.destination || 'North Bengal / Sikkim',
+      pkgDestination,
       data.tour_category || 'mountains',
       data.short_description || '',
       data.description || '',
@@ -763,19 +800,19 @@ adminRouter.post('/packages', requireAdminAuth, (req, res) => {
       data.featured_image || data.thumbnail || 'https://images.unsplash.com/photo-1544735716-392fe2489ffa?auto=format&fit=crop&w=1200&q=80',
       safeStringifyJson(data.gallery_images, []),
       parseInt(data.duration_days, 10) || 3,
-      parseInt(data.duration_nights, 10) || 2,
-      !isNaN(Number(data.total_price)) && Number(data.total_price) > 0 ? Number(data.total_price) : 15000,
-      !isNaN(Number(data.adult_price)) && Number(data.adult_price) > 0 && (Number(data.adult_price) !== 7500 || Number(data.total_price) === 7500) ? Number(data.adult_price) : (!isNaN(Number(data.total_price)) && Number(data.total_price) > 0 ? Number(data.total_price) : 15000),
-      !isNaN(Number(data.child_price)) && Number(data.child_price) > 0 ? Number(data.child_price) : Math.round((Number(data.total_price) || 15000) * 0.5),
+      !isNaN(parseInt(data.duration_nights, 10)) ? parseInt(data.duration_nights, 10) : 2,
+      totalPrice,
+      adultPrice,
+      !isNaN(Number(data.child_price)) && Number(data.child_price) > 0 ? Number(data.child_price) : Math.round(totalPrice * 0.5),
       !isNaN(Number(data.infant_price)) ? Number(data.infant_price) : 0,
       data.payment_type || 'fixed',
-      !isNaN(Number(data.booking_amount)) && Number(data.booking_amount) > 0 ? Number(data.booking_amount) : 2500,
+      !isNaN(Number(data.booking_amount)) && Number(data.booking_amount) >= 0 && data.booking_amount !== '' ? Number(data.booking_amount) : (targetStatus === 'draft' ? 0 : 2500),
       !isNaN(Number(data.booking_percentage)) ? Number(data.booking_percentage) : 20,
       data.availability_status || 'available',
       parseInt(data.max_seats, 10) || 30,
       parseInt(data.booked_seats, 10) || 0,
       data.featured ? 1 : 0,
-      data.status || 'published',
+      targetStatus,
       data.hotel_info || 'Verified 3-Star or Boutique Homestay',
       data.transport_info || 'Dedicated Sanitized AC/Non-AC Vehicle with Mountain Driver',
       data.meals_info || 'Daily Breakfast & Dinner with Fresh Regional/Bengali Cuisine',
@@ -789,17 +826,21 @@ adminRouter.post('/packages', requireAdminAuth, (req, res) => {
       safeStringifyJson(data.itinerary, [])
     );
 
+    const savedRow = db.prepare('SELECT * FROM packages WHERE id = ?').get(result.lastInsertRowid);
+
     db.prepare(`
       INSERT INTO audit_logs (action, details, admin_user)
       VALUES ('CREATE_PACKAGE', ?, 'Admin')
-    `).run(`Created new tour package: ${data.name} (${packageId})`);
+    `).run(`${targetStatus === 'draft' ? 'Saved draft' : 'Created'} tour package: ${pkgName} (${packageId})`);
 
     res.json({
       success: true,
-      message: 'Package created successfully',
+      message: targetStatus === 'draft' ? 'Package saved as draft' : 'Package created successfully',
       id: result.lastInsertRowid,
       package_id: packageId,
-      slug
+      slug,
+      status: targetStatus,
+      package: parsePackageRow(savedRow)
     });
   } catch (err) {
     console.error('Error creating package:', err);
@@ -808,17 +849,34 @@ adminRouter.post('/packages', requireAdminAuth, (req, res) => {
 });
 
 /**
- * PUT /api/admin/packages/:id — Update package
+ * PUT /api/admin/packages/:id — Update package (or save draft / publish)
  */
 adminRouter.put('/packages/:id', requireAdminAuth, (req, res) => {
   try {
     const { id } = req.params;
-    const data = req.body;
+    const data = req.body || {};
 
     const existing = db.prepare('SELECT * FROM packages WHERE id = ?').get(id);
     if (!existing) return res.status(404).json({ success: false, error: 'Package not found' });
 
-    const slug = (data.slug || existing.slug).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const targetStatus = data.status === 'draft' ? 'draft' : (data.status || existing.status || 'published');
+    const pkgName = (data.name !== undefined ? data.name : existing.name).toString().trim() || existing.name || 'Untitled Draft Tour';
+    const pkgDestination = (data.destination !== undefined ? data.destination : existing.destination).toString().trim() || existing.destination || 'Destination TBA';
+
+    // Regenerate slug automatically when moving out of placeholder draft name, otherwise keep unique
+    const slugSource = (existing.slug.startsWith('untitled-draft') || existing.slug.startsWith('draft-tour')) && pkgName !== 'Untitled Draft Tour'
+      ? pkgName
+      : (data.slug || existing.slug || pkgName);
+    const slug = generateUniquePackageSlug(slugSource, existing.id);
+
+    const parsedTotal = Number(data.total_price);
+    const totalPrice = data.total_price !== undefined && data.total_price !== '' && !isNaN(parsedTotal) && (targetStatus === 'draft' ? parsedTotal >= 0 : parsedTotal > 0)
+      ? parsedTotal
+      : (Number(existing.total_price) || (targetStatus === 'draft' ? 0 : 15000));
+    const parsedAdult = Number(data.adult_price);
+    const adultPrice = !isNaN(parsedAdult) && parsedAdult > 0 && (parsedAdult !== 7500 || totalPrice === 7500)
+      ? parsedAdult
+      : totalPrice;
 
     const stmt = db.prepare(`
       UPDATE packages SET
@@ -861,9 +919,9 @@ adminRouter.put('/packages/:id', requireAdminAuth, (req, res) => {
     `);
 
     stmt.run(
-      data.name || existing.name,
+      pkgName,
       slug,
-      data.destination || existing.destination,
+      pkgDestination,
       data.tour_category || existing.tour_category,
       data.short_description !== undefined ? data.short_description : existing.short_description,
       data.description !== undefined ? data.description : existing.description,
@@ -871,19 +929,19 @@ adminRouter.put('/packages/:id', requireAdminAuth, (req, res) => {
       data.featured_image || existing.featured_image,
       safeStringifyJson(data.gallery_images !== undefined ? data.gallery_images : safeParseJson(existing.gallery_images, [])),
       parseInt(data.duration_days, 10) || existing.duration_days || 4,
-      parseInt(data.duration_nights, 10) || existing.duration_nights || 3,
-      !isNaN(Number(data.total_price)) && Number(data.total_price) > 0 ? Number(data.total_price) : (Number(existing.total_price) || 15000),
-      !isNaN(Number(data.adult_price)) && Number(data.adult_price) > 0 && (Number(data.adult_price) !== 7500 || Number(data.total_price) === 7500) ? Number(data.adult_price) : (!isNaN(Number(data.total_price)) && Number(data.total_price) > 0 ? Number(data.total_price) : (Number(existing.total_price) || 15000)),
-      !isNaN(Number(data.child_price)) && Number(data.child_price) > 0 ? Number(data.child_price) : (!isNaN(Number(existing.child_price)) && Number(existing.child_price) > 0 ? Number(existing.child_price) : Math.round((Number(data.total_price) || Number(existing.total_price) || 15000) * 0.5)),
+      !isNaN(parseInt(data.duration_nights, 10)) ? parseInt(data.duration_nights, 10) : (existing.duration_nights ?? 3),
+      totalPrice,
+      adultPrice,
+      !isNaN(Number(data.child_price)) && Number(data.child_price) > 0 ? Number(data.child_price) : (!isNaN(Number(existing.child_price)) && Number(existing.child_price) > 0 ? Number(existing.child_price) : Math.round(totalPrice * 0.5)),
       !isNaN(Number(data.infant_price)) ? Number(data.infant_price) : (Number(existing.infant_price) || 0),
       data.payment_type || existing.payment_type || 'fixed',
-      !isNaN(Number(data.booking_amount)) && Number(data.booking_amount) > 0 ? Number(data.booking_amount) : (Number(existing.booking_amount) || 2500),
+      data.booking_amount !== undefined && data.booking_amount !== '' && !isNaN(Number(data.booking_amount)) ? Number(data.booking_amount) : (Number(existing.booking_amount) || 0),
       !isNaN(Number(data.booking_percentage)) ? Number(data.booking_percentage) : (Number(existing.booking_percentage) || 20),
       data.availability_status || existing.availability_status,
       parseInt(data.max_seats, 10) || existing.max_seats,
       parseInt(data.booked_seats, 10) || existing.booked_seats,
       data.featured !== undefined ? (data.featured ? 1 : 0) : existing.featured,
-      data.status || existing.status,
+      targetStatus,
       data.hotel_info !== undefined ? data.hotel_info : existing.hotel_info,
       data.transport_info !== undefined ? data.transport_info : existing.transport_info,
       data.meals_info !== undefined ? data.meals_info : existing.meals_info,
@@ -898,12 +956,20 @@ adminRouter.put('/packages/:id', requireAdminAuth, (req, res) => {
       id
     );
 
+    const updatedRow = db.prepare('SELECT * FROM packages WHERE id = ?').get(id);
+
     db.prepare(`
       INSERT INTO audit_logs (action, details, admin_user)
       VALUES ('UPDATE_PACKAGE', ?, 'Admin')
-    `).run(`Updated tour package: ${data.name || existing.name} (ID: ${id})`);
+    `).run(`${targetStatus === 'draft' ? 'Saved draft' : 'Updated'} tour package: ${pkgName} (ID: ${id})`);
 
-    res.json({ success: true, message: 'Package updated successfully', slug });
+    res.json({
+      success: true,
+      message: targetStatus === 'draft' ? 'Package saved as draft successfully' : 'Package updated successfully',
+      status: targetStatus,
+      slug,
+      package: parsePackageRow(updatedRow)
+    });
   } catch (err) {
     console.error('Error updating package:', err);
     res.status(500).json({ success: false, error: err.message || 'Failed to update package' });

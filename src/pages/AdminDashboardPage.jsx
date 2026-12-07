@@ -5,7 +5,7 @@ import {
   TrendingUp, Users, DollarSign, Lock, LogOut, MessageCircle, FileText,
   Video, Globe, Shield, Sparkles, MapPin, Check, X, ArrowUpDown, ExternalLink,
   UploadCloud, Upload, Briefcase, Utensils, UtensilsCrossed, Car, Compass, Hotel, Layers,
-  BookOpen, Bookmark, Tag, Mail, Send, Bell, RotateCcw, Menu, Home as HomeIcon
+  BookOpen, Bookmark, Tag, Mail, Send, Bell, RotateCcw, Menu, Home as HomeIcon, Save
 } from 'lucide-react';
 import SEOHead from '../components/common/SEOHead';
 import { ApiClient } from '../api/client';
@@ -254,6 +254,11 @@ export default function AdminDashboardPage({ onNavigate }) {
   const [isPackageModalOpen, setIsPackageModalOpen] = useState(false);
   const [editingPackage, setEditingPackage] = useState(null);
   const [packageForm, setPackageForm] = useState(getInitialPackageForm());
+  const [savingPackageMode, setSavingPackageMode] = useState(''); // '', 'draft', 'publish'
+  const [packageDraftNotice, setPackageDraftNotice] = useState('');
+  const [packageAutosaveRestored, setPackageAutosaveRestored] = useState(false);
+  const [hasUnsavedPackageChanges, setHasUnsavedPackageChanges] = useState(false);
+  const skipNextAutosaveFlagRef = useRef(false);
   const [newGalleryImageUrl, setNewGalleryImageUrl] = useState('');
   const [uploadingPackageGallery, setUploadingPackageGallery] = useState(false);
   const [newInclusionInput, setNewInclusionInput] = useState('');
@@ -605,8 +610,72 @@ export default function AdminDashboardPage({ onNavigate }) {
 
   // ================= 1. TOUR PACKAGE MANAGEMENT HANDLERS =================
 
+  const getPackageAutosaveKey = (pkgId) => `ja_package_autosave_${pkgId || 'new'}`;
+
+  const clearPackageAutosave = (pkgId) => {
+    try {
+      localStorage.removeItem(getPackageAutosaveKey(pkgId));
+      localStorage.removeItem('ja_package_modal_active');
+    } catch { /* ignore storage errors */ }
+  };
+
+  // Auto-save live form progress to localStorage whenever editing inside modal
+  useEffect(() => {
+    if (!isPackageModalOpen) return;
+    if (skipNextAutosaveFlagRef.current) {
+      skipNextAutosaveFlagRef.current = false;
+      return;
+    }
+    setHasUnsavedPackageChanges(true);
+    const key = getPackageAutosaveKey(editingPackage?.id);
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem(key, JSON.stringify({
+          packageForm,
+          editingPackageId: editingPackage?.id || null,
+          savedAt: new Date().toISOString()
+        }));
+        localStorage.setItem('ja_package_modal_active', JSON.stringify({
+          editingPackageId: editingPackage?.id || null
+        }));
+      } catch { /* ignore quota errors */ }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [packageForm, isPackageModalOpen, editingPackage?.id]);
+
+  // Warn before accidental browser refresh/tab close while package modal has unsaved edits
+  useEffect(() => {
+    if (!isPackageModalOpen || !hasUnsavedPackageChanges) return;
+    const handleBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isPackageModalOpen, hasUnsavedPackageChanges]);
+
   const handleOpenNewPackageModal = () => {
+    skipNextAutosaveFlagRef.current = true;
     setEditingPackage(null);
+    setPackageDraftNotice('');
+    setPackageAutosaveRestored(false);
+    setHasUnsavedPackageChanges(false);
+
+    // Automatically restore any unsaved draft backup if user closed or refreshed earlier
+    try {
+      const savedRaw = localStorage.getItem(getPackageAutosaveKey('new'));
+      if (savedRaw) {
+        const parsed = JSON.parse(savedRaw);
+        if (parsed?.packageForm) {
+          setPackageForm({ ...getInitialPackageForm(), ...parsed.packageForm });
+          setPackageAutosaveRestored(true);
+          setHasUnsavedPackageChanges(true);
+          setIsPackageModalOpen(true);
+          return;
+        }
+      }
+    } catch { /* ignore parse errors */ }
+
     setPackageForm(getInitialPackageForm());
     setIsPackageModalOpen(true);
   };
@@ -658,9 +727,7 @@ export default function AdminDashboardPage({ onNavigate }) {
       ];
     }
 
-    setEditingPackage(pkg);
-    setNewGalleryImageUrl('');
-    setPackageForm({
+    const dbFormState = {
       ...getInitialPackageForm(),
       ...pkg,
       gallery_images: safeGallery,
@@ -669,8 +736,57 @@ export default function AdminDashboardPage({ onNavigate }) {
       itinerary: safeItinerary,
       start_date: pkg.start_date || '',
       end_date: pkg.end_date || ''
-    });
+    };
+
+    skipNextAutosaveFlagRef.current = true;
+    setEditingPackage(pkg);
+    setNewGalleryImageUrl('');
+    setPackageDraftNotice('');
+    setPackageAutosaveRestored(false);
+    setHasUnsavedPackageChanges(false);
+
+    // Check if there is an unsaved autosave for this specific package ID
+    try {
+      const savedRaw = localStorage.getItem(getPackageAutosaveKey(pkg.id));
+      if (savedRaw) {
+        const parsed = JSON.parse(savedRaw);
+        if (parsed?.packageForm) {
+          setPackageForm({ ...dbFormState, ...parsed.packageForm });
+          setPackageAutosaveRestored(true);
+          setHasUnsavedPackageChanges(true);
+          setIsPackageModalOpen(true);
+          return;
+        }
+      }
+    } catch { /* ignore */ }
+
+    setPackageForm(dbFormState);
     setIsPackageModalOpen(true);
+  };
+
+  const handleResetPackageForm = () => {
+    skipNextAutosaveFlagRef.current = true;
+    clearPackageAutosave(editingPackage?.id);
+    setPackageAutosaveRestored(false);
+    setHasUnsavedPackageChanges(false);
+    if (editingPackage) {
+      // Rehydrate directly from editingPackage without reading autosave
+      handleOpenEditPackageModal(editingPackage);
+    } else {
+      setPackageForm(getInitialPackageForm());
+    }
+  };
+
+  const handleClosePackageModal = (forceDiscard = false) => {
+    if (hasUnsavedPackageChanges && !forceDiscard) {
+      const choice = window.confirm(
+        'You have unsaved changes! Your typed work is safely backed up locally.\n\nClick OK to close without losing local backup, or Cancel to stay and click "Save & Draft".'
+      );
+      if (!choice) return;
+    } else if (forceDiscard) {
+      clearPackageAutosave(editingPackage?.id);
+    }
+    setIsPackageModalOpen(false);
   };
 
   const handleUploadPackageGalleryImages = async (e) => {
@@ -700,20 +816,85 @@ export default function AdminDashboardPage({ onNavigate }) {
     e.target.value = '';
   };
 
-  const handleSavePackage = async (e) => {
-    e.preventDefault();
+  const handleSavePackage = async (e, targetStatus = 'published') => {
+    if (e && typeof e.preventDefault === 'function') {
+      e.preventDefault();
+    }
+    const mode = targetStatus === 'draft' ? 'draft' : 'publish';
+    setSavingPackageMode(mode);
     try {
+      const payload = {
+        ...packageForm,
+        status: targetStatus
+      };
+
       if (editingPackage) {
-        await ApiClient.updateAdminPackage(token, editingPackage.id, packageForm);
-        showFeedback(`Package "${packageForm.name}" updated successfully!`);
+        const res = await ApiClient.updateAdminPackage(token, editingPackage.id, payload);
+        clearPackageAutosave(editingPackage.id);
+        setPackageAutosaveRestored(false);
+        setHasUnsavedPackageChanges(false);
+
+        if (targetStatus === 'draft') {
+          const updatedPkg = res?.package || { ...editingPackage, ...payload, status: 'draft' };
+          skipNextAutosaveFlagRef.current = true;
+          setEditingPackage(updatedPkg);
+          setPackageForm((prev) => ({ ...prev, status: 'draft', slug: updatedPkg.slug || prev.slug }));
+          const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          setPackageDraftNotice(`Saved as Draft to database at ${timeStr}. You can keep editing or close safely.`);
+          showFeedback(`Draft saved for "${updatedPkg.name || packageForm.name}"!`);
+          await loadDashboardData();
+        } else {
+          showFeedback(`Package "${packageForm.name}" updated & published successfully!`);
+          setIsPackageModalOpen(false);
+          await loadDashboardData();
+        }
       } else {
-        await ApiClient.createAdminPackage(token, packageForm);
-        showFeedback(`New package "${packageForm.name}" created successfully!`);
+        const res = await ApiClient.createAdminPackage(token, payload);
+        clearPackageAutosave('new');
+        setPackageAutosaveRestored(false);
+        setHasUnsavedPackageChanges(false);
+
+        if (targetStatus === 'draft') {
+          const savedDraftPkg = res?.package || {
+            id: res.id,
+            package_id: res.package_id,
+            slug: res.slug,
+            ...payload,
+            status: 'draft'
+          };
+          skipNextAutosaveFlagRef.current = true;
+          setEditingPackage(savedDraftPkg);
+          setPackageForm((prev) => ({
+            ...prev,
+            name: savedDraftPkg.name || prev.name,
+            destination: savedDraftPkg.destination || prev.destination,
+            slug: savedDraftPkg.slug || prev.slug,
+            status: 'draft'
+          }));
+          const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          setPackageDraftNotice(`Saved as Draft to database at ${timeStr}. Any further updates will save to this same draft.`);
+          showFeedback(`Draft "${savedDraftPkg.name}" saved to database!`);
+          await loadDashboardData();
+        } else {
+          showFeedback(`New package "${packageForm.name}" published successfully!`);
+          setIsPackageModalOpen(false);
+          await loadDashboardData();
+        }
       }
-      setIsPackageModalOpen(false);
+    } catch (err) {
+      alert('Error saving package: ' + (err.message || 'Please check your connection and try again.'));
+    } finally {
+      setSavingPackageMode('');
+    }
+  };
+
+  const handleQuickPublishPackage = async (pkg) => {
+    try {
+      await ApiClient.updateAdminPackage(token, pkg.id, { ...pkg, status: 'published' });
+      showFeedback(`Package "${pkg.name}" is now Published & Live on website!`);
       await loadDashboardData();
     } catch (err) {
-      alert('Error saving package: ' + err.message);
+      alert('Error publishing package: ' + err.message);
     }
   };
 
@@ -1969,7 +2150,23 @@ export default function AdminDashboardPage({ onNavigate }) {
                             onError={(e) => { e.currentTarget.src = 'https://images.unsplash.com/photo-1544735716-392fe2489ffa?auto=format&fit=crop&w=400&q=80'; }}
                           />
                           <div>
-                            <strong style={{ color: 'var(--color-primary)', display: 'block' }}>{pkg.name}</strong>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                              <strong style={{ color: 'var(--color-primary)' }}>{pkg.name}</strong>
+                              {pkg.status === 'draft' && (
+                                <span style={{
+                                  padding: '2px 8px',
+                                  borderRadius: '12px',
+                                  fontSize: '0.68rem',
+                                  fontWeight: 800,
+                                  backgroundColor: '#FEF3C7',
+                                  color: '#92400E',
+                                  border: '1px solid #F59E0B',
+                                  textTransform: 'uppercase'
+                                }}>
+                                  Draft (Hidden)
+                                </span>
+                              )}
+                            </div>
                             <span style={{ fontSize: '0.75rem', color: '#6B7280' }}>/{pkg.slug}</span>
                           </div>
                         </div>
@@ -2003,6 +2200,16 @@ export default function AdminDashboardPage({ onNavigate }) {
                       </td>
                       <td style={{ padding: '12px', textAlign: 'right' }}>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                          {pkg.status === 'draft' && (
+                            <button
+                              type="button"
+                              onClick={() => handleQuickPublishPackage(pkg)}
+                              style={{ padding: '5px 10px', borderRadius: '6px', backgroundColor: '#DCFCE7', color: '#166534', border: '1px solid #86EFAC', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
+                              title="Publish this draft to live website"
+                            >
+                              Publish
+                            </button>
+                          )}
                           <a
                             href={`/tours/${pkg.slug}`}
                             target="_blank"
@@ -4659,25 +4866,67 @@ export default function AdminDashboardPage({ onNavigate }) {
       {/* ================= MODAL: ADD / EDIT TOUR PACKAGE ================= */}
       {isPackageModalOpen && (
         <div
-          onClick={() => setIsPackageModalOpen(false)}
           style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(14, 34, 53, 0.75)', backdropFilter: 'blur(6px)', WebkitBackdropFilter: 'blur(6px)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1.5rem', overflowY: 'auto' }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
             style={{ backgroundColor: '#FFFFFF', width: '100%', maxWidth: '860px', maxHeight: '90vh', overflowY: 'auto', borderRadius: '16px', padding: '2rem', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)', margin: 'auto' }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem', borderBottom: '1px solid #E5E7EB', paddingBottom: '1rem' }}>
-              <h2 style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--color-primary)', margin: 0 }}>
-                {editingPackage ? `Edit Tour Package: ${editingPackage.name}` : 'Add New Tour Package'}
-              </h2>
-              <button type="button" onClick={() => setIsPackageModalOpen(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#6B7280' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', borderBottom: '1px solid #E5E7EB', paddingBottom: '1rem', gap: '12px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <h2 style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--color-primary)', margin: 0 }}>
+                  {editingPackage ? `Edit Tour Package: ${editingPackage.name}` : 'Add New Tour Package'}
+                </h2>
+                {(editingPackage?.status === 'draft' || packageForm.status === 'draft') ? (
+                  <span style={{ padding: '3px 10px', borderRadius: '20px', fontSize: '0.72rem', fontWeight: 800, backgroundColor: '#FEF3C7', color: '#92400E', border: '1px solid #F59E0B', textTransform: 'uppercase' }}>
+                    Draft Mode
+                  </span>
+                ) : editingPackage ? (
+                  <span style={{ padding: '3px 10px', borderRadius: '20px', fontSize: '0.72rem', fontWeight: 800, backgroundColor: '#DCFCE7', color: '#166534', border: '1px solid #86EFAC', textTransform: 'uppercase' }}>
+                    Published
+                  </span>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                onClick={() => handleClosePackageModal(false)}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#6B7280', padding: '4px' }}
+                title="Close modal"
+              >
                 <X size={24} />
               </button>
             </div>
 
-            <form onSubmit={handleSavePackage} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+            {/* Auto-restore & Draft Status Banners */}
+            {packageAutosaveRestored && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap', padding: '10px 14px', marginBottom: '1rem', borderRadius: '8px', backgroundColor: '#EFF6FF', border: '1px solid #93C5FD', color: '#1E40AF', fontSize: '0.82rem', fontWeight: 600 }}>
+                <span>⚡ Unsaved progress was automatically restored so you don&apos;t have to start over.</span>
+                <button
+                  type="button"
+                  onClick={handleResetPackageForm}
+                  style={{ padding: '4px 10px', borderRadius: '6px', border: '1px solid #93C5FD', backgroundColor: '#FFFFFF', color: '#1D4ED8', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  Discard &amp; Reset
+                </button>
+              </div>
+            )}
+
+            {packageDraftNotice && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap', padding: '10px 14px', marginBottom: '1rem', borderRadius: '8px', backgroundColor: '#ECFDF5', border: '1px solid #6EE7B7', color: '#065F46', fontSize: '0.82rem', fontWeight: 700 }}>
+                <span>✅ {packageDraftNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setIsPackageModalOpen(false)}
+                  style={{ padding: '4px 12px', borderRadius: '6px', border: '1px solid #34D399', backgroundColor: '#FFFFFF', color: '#065F46', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  Close &amp; View List
+                </button>
+              </div>
+            )}
+
+            <form onSubmit={(e) => handleSavePackage(e, 'published')} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
               {/* Row 1: Basic Info */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem', alignItems: 'end' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Package Name *</label>
                   <input
@@ -4686,7 +4935,7 @@ export default function AdminDashboardPage({ onNavigate }) {
                     value={packageForm.name}
                     onChange={(e) => setPackageForm({ ...packageForm, name: e.target.value })}
                     placeholder="e.g. Darjeeling & Kalimpong Retreat"
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #D1D5DB' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #D1D5DB', height: '38px', boxSizing: 'border-box' }}
                   />
                 </div>
                 <div>
@@ -4697,7 +4946,7 @@ export default function AdminDashboardPage({ onNavigate }) {
                     value={packageForm.destination}
                     onChange={(e) => setPackageForm({ ...packageForm, destination: e.target.value })}
                     placeholder="e.g. Darjeeling, West Bengal"
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #D1D5DB' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #D1D5DB', height: '38px', boxSizing: 'border-box' }}
                   />
                 </div>
                 <div>
@@ -4705,7 +4954,7 @@ export default function AdminDashboardPage({ onNavigate }) {
                   <select
                     value={packageForm.tour_category}
                     onChange={(e) => setPackageForm({ ...packageForm, tour_category: e.target.value })}
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #D1D5DB' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #D1D5DB', height: '38px', boxSizing: 'border-box', backgroundColor: '#FFFFFF' }}
                   >
                     <option value="long-distance">Long distance</option>
                     <option value="weekend">Weekend</option>
@@ -4721,29 +4970,29 @@ export default function AdminDashboardPage({ onNavigate }) {
               </div>
 
               {/* Row 2: Duration, Pricing, Availability & Start Dates */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '1rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '1rem', alignItems: 'end' }}>
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Days</label>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px', whiteSpace: 'nowrap' }}>Days</label>
                   <input
                     type="number"
                     min="1"
                     value={packageForm.duration_days}
                     onChange={(e) => setPackageForm({ ...packageForm, duration_days: e.target.value })}
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #D1D5DB' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #D1D5DB', height: '38px', boxSizing: 'border-box' }}
                   />
                 </div>
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Nights</label>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px', whiteSpace: 'nowrap' }}>Nights</label>
                   <input
                     type="number"
                     min="0"
                     value={packageForm.duration_nights}
                     onChange={(e) => setPackageForm({ ...packageForm, duration_nights: e.target.value })}
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #D1D5DB' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #D1D5DB', height: '38px', boxSizing: 'border-box' }}
                   />
                 </div>
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Package Price / Per Person (₹) *</label>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px', whiteSpace: 'nowrap' }}>Price / Person (₹) *</label>
                   <input
                     type="number"
                     required
@@ -4756,24 +5005,24 @@ export default function AdminDashboardPage({ onNavigate }) {
                         adult_price: val
                       }));
                     }}
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #D1D5DB' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #D1D5DB', height: '38px', boxSizing: 'border-box' }}
                   />
                 </div>
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Booking / Advance (₹)</label>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px', whiteSpace: 'nowrap' }}>Booking Advance (₹)</label>
                   <input
                     type="number"
                     value={packageForm.booking_amount}
                     onChange={(e) => setPackageForm({ ...packageForm, booking_amount: e.target.value })}
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #D1D5DB' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #D1D5DB', height: '38px', boxSizing: 'border-box' }}
                   />
                 </div>
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px' }}>Availability</label>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: '4px', whiteSpace: 'nowrap' }}>Availability</label>
                   <select
                     value={packageForm.availability_status}
                     onChange={(e) => setPackageForm({ ...packageForm, availability_status: e.target.value })}
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #D1D5DB' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #D1D5DB', height: '38px', boxSizing: 'border-box', backgroundColor: '#FFFFFF' }}
                   >
                     <option value="available">Available (Booking Open)</option>
                     <option value="temporarily_unavailable">Temporarily Unavailable</option>
@@ -5465,20 +5714,64 @@ export default function AdminDashboardPage({ onNavigate }) {
               </div>
 
               {/* Submit Buttons */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '10px', borderTop: '1px solid #E5E7EB', paddingTop: '1rem', marginTop: '1rem' }}>
-                <button
-                  type="button"
-                  onClick={() => setIsPackageModalOpen(false)}
-                  style={{ padding: '10px 18px', borderRadius: '8px', border: '1px solid #D1D5DB', backgroundColor: '#FFFFFF', fontWeight: 600, cursor: 'pointer' }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  style={{ padding: '10px 24px', borderRadius: '8px', border: 'none', backgroundColor: 'var(--color-primary)', color: '#FFFFFF', fontWeight: 700, cursor: 'pointer' }}
-                >
-                  {editingPackage ? 'Save Package Changes' : 'Publish Tour Package'}
-                </button>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', borderTop: '1px solid #E5E7EB', paddingTop: '1rem', marginTop: '1rem' }}>
+                <div style={{ fontSize: '0.78rem', color: packageDraftNotice ? '#059669' : '#6B7280', fontWeight: 600 }}>
+                  {packageDraftNotice
+                    ? `✓ ${packageDraftNotice}`
+                    : hasUnsavedPackageChanges
+                      ? '● Auto-backup active locally (click Save & Draft to store on server)'
+                      : 'Ready to save draft or publish live'}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginLeft: 'auto' }}>
+                  <button
+                    type="button"
+                    disabled={Boolean(savingPackageMode)}
+                    onClick={() => handleClosePackageModal(false)}
+                    style={{ padding: '10px 18px', borderRadius: '8px', border: '1px solid #D1D5DB', backgroundColor: '#FFFFFF', color: '#374151', fontWeight: 600, cursor: 'pointer' }}
+                  >
+                    {packageDraftNotice && !hasUnsavedPackageChanges ? 'Close' : 'Cancel'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(savingPackageMode)}
+                    onClick={() => handleSavePackage(null, 'draft')}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '10px 18px',
+                      borderRadius: '8px',
+                      border: '1.5px solid #F59E0B',
+                      backgroundColor: '#FEF3C7',
+                      color: '#92400E',
+                      fontWeight: 700,
+                      cursor: savingPackageMode ? 'not-allowed' : 'pointer'
+                    }}
+                    title="Save current progress as Draft in database without publishing live"
+                  >
+                    <Save size={16} />
+                    <span>{savingPackageMode === 'draft' ? 'Saving Draft...' : 'Save & Draft'}</span>
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={Boolean(savingPackageMode)}
+                    style={{
+                      padding: '10px 24px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      backgroundColor: 'var(--color-primary)',
+                      color: '#FFFFFF',
+                      fontWeight: 700,
+                      cursor: savingPackageMode ? 'not-allowed' : 'pointer'
+                    }}
+                  >
+                    {savingPackageMode === 'publish'
+                      ? 'Publishing...'
+                      : (!editingPackage || editingPackage.status === 'draft')
+                        ? 'Publish Tour Package'
+                        : 'Save Package Changes'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
